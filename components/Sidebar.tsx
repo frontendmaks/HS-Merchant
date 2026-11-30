@@ -10,6 +10,77 @@ import { usePresence } from '@/lib/presence'
 import { useTheme } from '@/lib/use-theme'
 import NotificationBell from '@/components/NotificationBell'
 
+interface SubItem {
+  href: string
+  label: string
+  roles: readonly string[]
+  children?: readonly SubItem[]
+}
+
+/**
+ * Підпункт меню, який сам може мати підпункти.
+ *
+ * Два рівні тут не прикраса: чати ведуть із покупцями майданчиків, а
+ * періоди й зони описують доставку з сайту. Пласким списком усі чотири
+ * стояли поруч під «Замовленнями» й виглядали однаково дотичними до
+ * обох джерел.
+ *
+ * Батько з дітьми світиться лише тоді, коли відкрито саме його: інакше
+ * на сторінці періодів червоніли б два рядки одразу й було б незрозуміло,
+ * де ти.
+ */
+function NavSub({
+  item, role, path, unreadChats, onNavigate,
+}: {
+  item: SubItem
+  role: string | null | undefined
+  path: string
+  unreadChats: number
+  onNavigate: () => void
+}) {
+  const kids = (item.children ?? [])
+    .filter(c => !role || c.roles.includes(role))
+
+  const active = kids.length
+    ? path === item.href
+    : path === item.href || path.startsWith(item.href + '/')
+
+  return (
+    <div>
+      <Link
+        href={item.href}
+        onClick={onNavigate}
+        className={`flex items-center px-3 h-11 lg:h-auto lg:py-2 rounded-lg text-sm
+                    transition-colors ${
+          active
+            ? 'bg-red-600 text-white'
+            : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+        }`}
+      >
+        <span className="flex-1 min-w-0 truncate">{item.label}</span>
+        {item.href === '/chats' && (
+          <NavBadge count={unreadChats} tone="red" title="Непрочитані повідомлення" />
+        )}
+      </Link>
+
+      {kids.length > 0 && (
+        <div className="mt-1 ml-3 pl-3 border-l border-zinc-800 space-y-1">
+          {kids.map(kid => (
+            <NavSub
+              key={kid.href}
+              item={kid}
+              role={role}
+              path={path}
+              unreadChats={unreadChats}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Access per nav item comes from lib/roles.ts, shared with the page guards
 const nav = [
   { href: '/',         label: 'Дашборд',       icon: '▦', roles: PAGE_ROLES.dashboard },
@@ -31,16 +102,24 @@ const nav = [
     // Сама вкладка показує потік, працюють у під'вкладках: у маркетплейсних і
     // замовлень із сайту майже нічого спільного в полях, і один список на двох
     // був би наполовину порожній у кожному рядку
+    // Далі по джерелу замовлення, і те, що стосується лише його, — під ним:
+    // чати ведуть із покупцями майданчиків, а періоди й зони описують
+    // доставку з сайту. Пласким списком вони стояли поруч і виглядали
+    // однаково важливими для обох.
     children: [
-      { href: '/orders/marketplaces', label: 'Маркетплейси', roles: PAGE_ROLES.orders },
-      { href: '/orders/site', label: 'Сайт', roles: PAGE_ROLES.orders },
-      // Відразу під Сайтом: періоди — про ті самі замовлення, і дивляться
-      // в них тоді, коли щось у них не збіглось
-      { href: '/orders/site/periods', label: 'Періоди', roles: PAGE_ROLES.orders },
-      { href: '/orders/zones', label: 'Зони доставки', roles: PAGE_ROLES.orders },
-      // Розмови з покупцями майданчиків — про ті самі замовлення, тож тут.
-      // Останньою: це не список замовлень, а те, що про них питають
-      { href: '/chats', label: 'Чати', roles: PAGE_ROLES.chats },
+      {
+        href: '/orders/marketplaces', label: 'Маркетплейси', roles: PAGE_ROLES.orders,
+        children: [
+          { href: '/chats', label: 'Чати', roles: PAGE_ROLES.chats },
+        ],
+      },
+      {
+        href: '/orders/site', label: 'Сайт', roles: PAGE_ROLES.orders,
+        children: [
+          { href: '/orders/site/periods', label: 'Періоди', roles: PAGE_ROLES.orders },
+          { href: '/orders/zones', label: 'Зони доставки', roles: PAGE_ROLES.orders },
+        ],
+      },
     ],
   },
   { href: '/customers', label: 'Клієнти',       icon: '☻', roles: PAGE_ROLES.customers },
@@ -407,22 +486,14 @@ export default function Sidebar() {
             {showSubs && (
               <div className="mt-1 ml-4 pl-3 border-l border-zinc-800 space-y-1">
                 {subPages.map(sub => (
-                  <Link
+                  <NavSub
                     key={sub.href}
-                    href={sub.href}
-                    onClick={() => setOpen(false)}
-                    className={`flex items-center px-3 h-11 lg:h-auto lg:py-2 rounded-lg text-sm
-                                transition-colors ${
-                      path === sub.href || path.startsWith(sub.href + '/')
-                        ? 'bg-red-600 text-white'
-                        : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
-                    }`}
-                  >
-                    <span className="flex-1 min-w-0 truncate">{sub.label}</span>
-                    {sub.href === '/chats' && (
-                      <NavBadge count={counts?.chats?.unread ?? 0} tone="red" title="Непрочитані повідомлення" />
-                    )}
-                  </Link>
+                    item={sub}
+                    role={role}
+                    path={path}
+                    unreadChats={counts?.chats?.unread ?? 0}
+                    onNavigate={() => setOpen(false)}
+                  />
                 ))}
               </div>
             )}
