@@ -239,7 +239,12 @@ async function writeToSheet(
   if (row < 0) return `У вкладці ${tab} немає рядка з номером ${number}`
 
   const taken = (rows[row]?.[1] ?? '').toString().trim()
-  if (taken) return `У таблиці номер ${number} уже за «${taken}» — звірте аркуш`
+  /* Те саме ім'я в рядку — не чужий номер, а наш же запис: так виглядає
+     повторна спроба, і сперечатися з нею немає з ким */
+  if (taken && taken !== customerName.trim()) {
+    return `У таблиці номер ${number} уже за «${taken}» — звірте аркуш`
+  }
+  if (taken) return null
 
   return await writeCell(spreadsheetId, `'${tab}'!B${row + 1}`, customerName)
     ? null
@@ -648,4 +653,76 @@ export async function sweepStaleHolds(
   }
 
   return result
+}
+
+/**
+ * Хиба про аркуш минуща — на відміну від решти.
+ *
+ * Адреса в селі, якого геокодер не знає, такою й лишиться, і напис
+ * поруч із замовленням правдивий назавжди. А «Таблицю на 2026-12 не
+ * вказано» правдиве рівно до тієї миті, коли аркуш на грудень заведуть,
+ * — і стає неправдою, якої ніхто не стирає. Оператор бачить її вранці
+ * першого грудня на замовленнях, що впали ще в листопаді, і йде питати
+ * про таблицю, яка давно на місці.
+ */
+const SHEET_MISSING = /Таблицю на \d{4}-\d{2} не вказано/g
+
+/** Той самий перелік хиб, але вже без згадки про відсутній аркуш. */
+export function withoutSheetNote(problem: string | null): string | null {
+  const rest = (problem ?? '')
+    .replace(SHEET_MISSING, '')
+    .replace(/\s*,\s*,\s*/g, ', ')
+    .replace(/^\s*,\s*|\s*,\s*$/g, '')
+    .trim()
+  return rest || null
+}
+
+/**
+ * Дописує в аркуш тих, кого туди не взяли свого часу.
+ *
+ * Номер замовлення отримало, а рядок в аркуші лишився порожнім — склад
+ * працює за аркушем і про таке замовлення з нього не дізнається. Доти
+ * це лагодилось руками, бо огляд удруге до замовлення не повертається.
+ *
+ * Повертаємось самі: щойно аркуш з'явився, вписуємо ім'я й прибираємо
+ * напис. Якщо аркуша все ще немає — нічого не міняємо, напис лишається
+ * на місці й лишається правдою.
+ */
+export async function repairSheetRows(
+  service: Service,
+  { limit = 50 }: { limit?: number } = {},
+): Promise<{ checked: number; fixed: number }> {
+  const out = { checked: 0, fixed: 0 }
+  if (!sheetsConfigured()) return out
+
+  /* Те саме вікно, що й в огляду: позавчорашній ящик уже або поїхав,
+     або ні, і вписувати його в аркуш запізно */
+  const horizon = new Date(Date.now() - 36 * 3600_000).toISOString().slice(0, 10)
+
+  const { data } = await service
+    .from('orders')
+    .select('id, delivery_date, manual_number, customer_name, auto_problem')
+    .like('auto_problem', '%Таблицю на%')
+    .gte('delivery_date', horizon)
+    .limit(limit)
+
+  for (const o of data ?? []) {
+    out.checked++
+    const date = o.delivery_date as string | null
+    const number = o.manual_number as number | null
+    if (!date || number == null) continue
+
+    const note = await writeToSheet(
+      service, date, number, (o.customer_name as string | null) ?? 'замовлення з сайту',
+    )
+    // Аркуша досі немає або рядок за кимось іншим — це вже не минуще
+    if (note) continue
+
+    await service.from('orders')
+      .update({ auto_problem: withoutSheetNote(o.auto_problem as string | null) })
+      .eq('id', o.id as string)
+    out.fixed++
+  }
+
+  return out
 }

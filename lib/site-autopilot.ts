@@ -18,7 +18,7 @@ import { acquireLease } from '@/lib/job-lease'
  */
 import { createServiceClient } from '@/lib/supabase/service'
 import { resolveAddress, GeocoderUnavailable, areaFromDisplay } from '@/lib/delivery-zones'
-import { reserveNumber, linkNumber } from '@/lib/manual-register'
+import { reserveNumber, linkNumber, repairSheetRows } from '@/lib/manual-register'
 import { bitrix } from '@/lib/bitrix'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { CLOSED_STAGES, stageId } from '@/lib/bitrix-stages'
@@ -68,6 +68,8 @@ export interface AutopilotResult {
   postponed: number
   /** Скільки карток одразу поїхало на дошку */
   carded?: number
+  /** Скільки замовлень дописано в аркуш складу заднім числом */
+  resheeted?: number
   error?: string
 }
 
@@ -751,6 +753,17 @@ async function autoProcessSiteOrdersUnlocked(
         console.error('trello after review:', e instanceof Error ? e.message : e)
       }
     }
+
+    /*
+     * Ті, кого свого часу не взяв аркуш, — окремим заходом.
+     *
+     * Огляд до них не повернеться: вони вже оглянуті. А хиба в них
+     * минуща — аркуш на наступний місяць заводять пізніше, ніж падають
+     * перші замовлення на нього, і напис «Таблицю на 2026-12 не
+     * вказано» висить на них уже після того, як таблиця з'явилась.
+     */
+    const sheets = await repairSheetRows(service)
+    if (sheets.fixed) result.resheeted = sheets.fixed
   } catch (e) {
     result.error = e instanceof Error ? e.message : String(e)
   }
