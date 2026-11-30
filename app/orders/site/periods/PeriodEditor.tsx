@@ -29,13 +29,38 @@ export default function PeriodEditor({
   async function save() {
     setSaving(true); setError(null); setSaved(false)
     try {
+      /*
+       * Надсилаємо лише те, що справді чіпали.
+       *
+       * Інакше правка однієї клітинки заморожувала б усю картку: решта
+       * полів лягла б у власні значення зі своїми теперішніми числами,
+       * і коли сайт колись змінить години, наша копія мовчки їх переб'є.
+       * Те, чого не торкались, лишається за сайтом.
+       */
+      const changed: Record<string, string> = {}
+      for (const s of row.slots) {
+        if ((slots[s.id] ?? '') !== s.label) changed[s.id] = slots[s.id] ?? ''
+      }
+
       const res = await fetch('/api/delivery-periods', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ warehouse: row.warehouse, acceptUntil: accept, slots }),
+        body: JSON.stringify({
+          warehouse: row.warehouse,
+          ...(accept !== row.acceptUntil ? { acceptUntil: accept } : {}),
+          ...(Object.keys(changed).length ? { slots: changed } : {}),
+        }),
       })
-      const body = await res.json().catch(() => ({})) as { error?: string }
+      const body = await res.json().catch(() => ({})) as {
+        error?: string
+        periods?: { slots?: Record<string, string>; acceptUntil?: string } | null
+      }
       if (!res.ok) { setError(body.error ?? 'Не вдалося зберегти'); return }
+
+      /* Показуємо те, що справді збереглось: сервер міг причесати запис */
+      if (body.periods?.slots) {
+        setSlots(prev => ({ ...prev, ...body.periods!.slots }))
+      }
       setSaved(true)
       router.refresh()
     } catch (e) {
@@ -64,7 +89,7 @@ export default function PeriodEditor({
           )}
           {row.slots.map(s => (
             <label key={s.id} className="flex items-center gap-1.5">
-              <span className="text-zinc-500 text-xs w-8 text-right">№{s.id}</span>
+              <span className="text-zinc-500 text-xs w-10 shrink-0 text-right">№{s.id}</span>
               <input
                 value={slots[s.id] ?? ''}
                 disabled={readOnly || saving}
