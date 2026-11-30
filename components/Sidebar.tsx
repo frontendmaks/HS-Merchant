@@ -34,6 +34,9 @@ const nav = [
     children: [
       { href: '/orders/marketplaces', label: 'Маркетплейси', roles: PAGE_ROLES.orders },
       { href: '/orders/site', label: 'Сайт', roles: PAGE_ROLES.orders },
+      // Відразу під Сайтом: періоди — про ті самі замовлення, і дивляться
+      // в них тоді, коли щось у них не збіглось
+      { href: '/orders/site/periods', label: 'Періоди', roles: PAGE_ROLES.orders },
       { href: '/orders/zones', label: 'Зони доставки', roles: PAGE_ROLES.orders },
       // Розмови з покупцями майданчиків — про ті самі замовлення, тож тут.
       // Останньою: це не список замовлень, а те, що про них питають

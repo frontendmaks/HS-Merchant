@@ -26,8 +26,16 @@
  * сьогоднішнім.
  */
 
-/** Після цієї години замовлення сьогодні вже не везуть */
+/**
+ * Після цієї години замовлення сьогодні вже не везуть.
+ *
+ * Це лише замовчування. У кожного складу прийом свій — Гуртівня бере
+ * довше, бо й возить пізніше, — і він живе в `lib/delivery-periods.ts`,
+ * звідки його можна виправити руками. Сюди він приходить готовим
+ * числом хвилин.
+ */
 export const EVENING_CUTOFF_HOUR = 18
+export const EVENING_CUTOFF_MINUTES = EVENING_CUTOFF_HOUR * 60
 
 export interface DeliveryDay {
   /** День, на який замовлення справді поїде */
@@ -38,10 +46,10 @@ export interface DeliveryDay {
   from: string | null
 }
 
-/** «2026-11-19T23:57:07+02:00» → { day: '2026-11-19', hour: 23 } */
-function localParts(createdAt: string): { day: string; hour: number } | null {
-  const m = createdAt.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):/)
-  return m ? { day: m[1], hour: Number(m[2]) } : null
+/** «2026-11-19T23:57:07+02:00» → { day: '2026-11-19', minutes: 1437 } */
+function localParts(createdAt: string): { day: string; minutes: number } | null {
+  const m = createdAt.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/)
+  return m ? { day: m[1], minutes: Number(m[2]) * 60 + Number(m[3]) } : null
 }
 
 /** Наступний календарний день. Возимо щодня, тож вихідних не пропускаємо */
@@ -61,7 +69,8 @@ function nextDay(day: string): string {
 export function deliveryDayFor(
   createdAt: string | null | undefined,
   deliveryDate: string | null | undefined,
-  cutoffHour: number = EVENING_CUTOFF_HOUR,
+  /** Прийом цього складу — хвилин від півночі. 18:00 — це 1080 */
+  cutoffMinutes: number = EVENING_CUTOFF_MINUTES,
 ): DeliveryDay {
   const from = deliveryDate?.trim() || null
   const made = createdAt ? localParts(createdAt) : null
@@ -71,7 +80,7 @@ export function deliveryDayFor(
   if (from > made.day) return { date: from, fixed: false, from }
 
   // Увечері сьогоднішній день уже не наш — найближчий можливий наступний
-  if (from === made.day && made.hour >= cutoffHour) {
+  if (from === made.day && made.minutes >= cutoffMinutes) {
     return { date: nextDay(made.day), fixed: true, from }
   }
 
@@ -83,7 +92,7 @@ export function deliveryDayFor(
    */
   if (from < made.day) {
     return {
-      date: made.hour >= cutoffHour ? nextDay(made.day) : made.day,
+      date: made.minutes >= cutoffMinutes ? nextDay(made.day) : made.day,
       fixed: true,
       from,
     }

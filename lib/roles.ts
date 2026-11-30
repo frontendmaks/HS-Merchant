@@ -107,6 +107,15 @@ export const PAGE_ROLES = {
    *  phone hears "it is off the shelf" before anyone else does. Who decides is
    *  a separate question, and a narrower one: see canDecideRemoval. */
   productRemovals: ['super_admin', 'admin', 'manager', 'operator'],
+  /**
+   * Періоди прийому й доставки.
+   *
+   * Дивляться всі, хто працює з замовленнями, — оператор має бачити, до
+   * котрої години ще бере замовлення на сьогодні. Міняє той, хто
+   * відповідає за склад: зсув прийому — це обіцянка, яку комусь
+   * виконувати. Перевірка на зміну стоїть у маршруті окремо.
+   */
+  deliveryPeriods: ['super_admin', 'admin', 'manager'],
 } as const
 
 export const canAccess = (

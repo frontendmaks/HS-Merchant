@@ -12,7 +12,8 @@ import { bitrix } from '@/lib/bitrix'
 import { createServiceClient } from '@/lib/supabase/service'
 import { stageName, CLOSED_STAGES } from '@/lib/bitrix-stages'
 import { deliveryDayFor } from '@/lib/delivery-day'
-import { loadShopHours, slotFromShopHours } from '@/lib/shop-hours'
+import { loadShopHours } from '@/lib/shop-hours'
+import { loadPeriods, acceptUntilFor, slotLabelFor } from '@/lib/delivery-periods'
 import { WAREHOUSE_ID, CATEGORY_ID, updateDealChecked } from '@/lib/bitrix-deal'
 import {
   bareName, specFromAttr, unitFromRow, needsOwnQuery, type Spec,
@@ -314,6 +315,8 @@ async function syncSiteOrdersUnlocked(
    * `lib/shop-hours.ts`.
    */
   const shopHours = await loadShopHours(service)
+  /* Ручні правки періодів — вони старші за те, що віддав сайт */
+  const periods = await loadPeriods(service)
 
   try {
     for (let page = 0; page < maxPages; page++) {
@@ -377,6 +380,8 @@ async function syncSiteOrdersUnlocked(
         const day = deliveryDayFor(
           deal.DATE_CREATE,
           deal.UF_CRM_1606047095?.slice(0, 10) || null,
+          /* Прийом свій у кожного складу: Гуртівня бере довше */
+          acceptUntilFor(periods, warehouse),
         )
         /*
          * Закритих не чіпаємо.
@@ -408,7 +413,8 @@ async function syncSiteOrdersUnlocked(
            */
           delivery_date: day.date,
           shipping: SHIPPING_KIND[(deal.UF_SHIPPING ?? '').trim()] ?? null,
-          delivery_slot: slotFromShopHours(shopHours, warehouse, deal.UF_CRM_1606047143435)
+          delivery_slot:
+            slotLabelFor(periods, shopHours, warehouse, deal.UF_CRM_1606047143435)
             ?? await slotLabel(deal.UF_CRM_1606047143435),
           warehouse,
           customer_name: person?.name || persona.name || deal.TITLE,
