@@ -6,7 +6,7 @@ import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { notifyIntegrations } from '@/lib/integration-webhooks'
 import { isValidSlot, slotsForDate, windowsFrom } from '@/lib/delivery-slots'
 import { loadShopHours } from '@/lib/shop-hours'
-import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
+import { loadPeriods, labelsFor, acceptUntilFor } from '@/lib/delivery-periods'
 import { getSetting } from '@/lib/settings'
 import {
   MANUAL_PLATFORM, manualExternalId, manualWeight,
@@ -91,6 +91,7 @@ export async function POST(req: NextRequest) {
   const slotNow = slotsForDate(
     date, buffer, new Date(),
     windowsFrom(labelsFor(hours, periods, body.warehouse)),
+    acceptUntilFor(periods, body.warehouse),
   ).find(s => s.label === slot)
   if (!slotNow?.available) {
     return NextResponse.json(

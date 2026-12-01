@@ -5,7 +5,7 @@ import { resolveAddress, GeocoderUnavailable } from '@/lib/delivery-zones'
 import { slotsForDate, firstAvailable, windowsFrom } from '@/lib/delivery-slots'
 import { getSetting } from '@/lib/settings'
 import { loadShopHours } from '@/lib/shop-hours'
-import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
+import { loadPeriods, labelsFor, acceptUntilFor } from '@/lib/delivery-periods'
 
 /**
  * POST /api/orders/manual/resolve
@@ -59,7 +59,10 @@ export async function POST(req: NextRequest) {
    * закривався на годину раніше, ніж вона возить.
    */
   const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
-  const windows = windowsFrom(labelsFor(hours, periods, resolved.warehouse ?? warehouse ?? null))
+  const forWarehouse = resolved.warehouse ?? warehouse ?? null
+  const windows = windowsFrom(labelsFor(hours, periods, forWarehouse))
+  /* Час прийому зі сторінки «Періоди» — він теж належить складу */
+  const accept = forWarehouse ? acceptUntilFor(periods, forWarehouse) : null
 
   /*
    * Найраніше, коли цей склад ще повезе.
@@ -69,7 +72,7 @@ export async function POST(req: NextRequest) {
    * 17:40. Віддаємо найраніше разом із періодами: якщо оператор дати
    * ще не чіпав, форма посунеться на неї сама.
    */
-  const earliest = firstAvailable(buffer, new Date(), windows)
+  const earliest = firstAvailable(buffer, new Date(), windows, accept)
   const when = date || earliest.date
 
   return NextResponse.json({
@@ -80,6 +83,6 @@ export async function POST(req: NextRequest) {
     matched_address: resolved.point?.display_name ?? null,
     date: when,
     earliest,
-    slots: slotsForDate(when, buffer, new Date(), windows),
+    slots: slotsForDate(when, buffer, new Date(), windows, accept),
   })
 }

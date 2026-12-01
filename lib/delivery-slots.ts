@@ -95,6 +95,8 @@ export function slotsForDate(
   buffer: number = BUFFER_MINUTES,
   now = new Date(),
   windows: Slot[] = SLOTS,
+  /** Прийом цього складу — хвилин від півночі; null означає «без власного» */
+  acceptUntil: number | null = null,
 ): SlotAvailability[] {
   const today = kyivToday(now)
 
@@ -106,6 +108,21 @@ export function slotsForDate(
   }
 
   const nowMin = kyivMinutesNow(now)
+
+  /*
+   * Прийом скінчився — на сьогодні не беремо нічого.
+   *
+   * Це те саме число, що стоїть на сторінці «Періоди»: «приймаємо
+   * замовлення на сьогодні до». Доти воно діяло лише на замовлення з
+   * сайту, а форма оператора про нього не знала — і сторінка обіцяла
+   * одне, а Мерчант робив інше.
+   */
+  if (acceptUntil != null && nowMin >= acceptUntil) {
+    return windows.map(s => ({
+      ...s, available: false, reason: `приймали до ${fmt(acceptUntil)}`,
+    }))
+  }
+
   return windows.map(s => {
     const starts = minutesOf(s.from)
     const closesAt = starts - buffer
@@ -125,9 +142,10 @@ export function firstAvailable(
   buffer: number = BUFFER_MINUTES,
   now = new Date(),
   windows: Slot[] = SLOTS,
+  acceptUntil: number | null = null,
 ): { date: string; slot: string } {
   const today = kyivToday(now)
-  const free = slotsForDate(today, buffer, now, windows).find(s => s.available)
+  const free = slotsForDate(today, buffer, now, windows, acceptUntil).find(s => s.available)
   if (free) return { date: today, slot: free.label }
 
   const tomorrow = new Date(now.getTime() + 864e5)

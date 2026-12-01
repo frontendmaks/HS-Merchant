@@ -61,3 +61,28 @@ describe('о 16:45 Гуртівня ще приймає вечір, решта �
     expect(day?.reason).toBe('приймали до 13:40')
   })
 })
+
+describe('час прийому зі сторінки «Періоди» діє й у формі', () => {
+  const gurt = windowsFrom(labelsFor(HOURS, {}, 'Гуртівня онлайн'))
+
+  it('після прийому на сьогодні не лишається жодного періоду', () => {
+    const shut = slotsForDate('2026-12-01', 20, at('17:05'), gurt, 17 * 60)
+    expect(shut.every(s => !s.available)).toBe(true)
+    expect(shut[0].reason).toBe('приймали до 17:00')
+  })
+
+  it('до прийому вечірнє вікно відкрите', () => {
+    const open = slotsForDate('2026-12-01', 20, at('16:55'), gurt, 17 * 60)
+    expect(open.find(s => s.label === '18:00-20:00')?.available).toBe(true)
+  })
+
+  it('на завтра прийом не впливає', () => {
+    const tomorrow = slotsForDate('2026-12-02', 20, at('17:05'), gurt, 17 * 60)
+    expect(tomorrow.every(s => s.available)).toBe(true)
+  })
+
+  it('18:00 Гуртівні лишає її вечір до 17:40, як і доти', () => {
+    const open = slotsForDate('2026-12-01', 20, at('17:35'), gurt, 18 * 60)
+    expect(open.find(s => s.label === '18:00-20:00')?.available).toBe(true)
+  })
+})
