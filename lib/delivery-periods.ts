@@ -88,6 +88,31 @@ export function slotLabelFor(
 }
 
 /**
+ * Усі вікна доставки цього складу: номер періоду → підпис.
+ *
+ * Те саме злиття, що й у `slotLabelFor`, але одразу для всіх періодів —
+ * таким його потребує форма ручного замовлення, якій треба показати
+ * оператору вибір, а не розшифрувати одне число з угоди.
+ */
+export function labelsFor(
+  hours: ShopHours | null | undefined,
+  periods: DeliveryPeriods | null | undefined,
+  warehouse: string | null | undefined,
+): Record<string, string> {
+  if (!warehouse) return {}
+  const k = key(warehouse)
+  const site = hours?.[k] ?? {}
+  const own = periods?.[k]?.slots ?? {}
+
+  const out: Record<string, string> = {}
+  for (const id of new Set([...Object.keys(site), ...Object.keys(own)])) {
+    const label = own[id]?.trim() ? normalizeSlot(own[id]) : site[id]
+    if (label) out[id] = label
+  }
+  return out
+}
+
+/**
  * Злиття для екрана: що саме діє зараз і звідки воно взялось.
  *
  * Сторінці треба показати не лише значення, а й те, чи його ставила

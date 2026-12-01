@@ -56,27 +56,57 @@ export interface SlotAvailability extends Slot {
 }
 
 /**
+ * Вікна доставки з підписів складу: `{ '27': '14:00-18:00' }` → `Slot[]`.
+ *
+ * Підпис — першоджерело: саме його бачить покупець на сайті, і саме його
+ * ми показуємо оператору. Звідти ж беремо початок і кінець, щоб не
+ * тримати ті самі години вдруге.
+ *
+ * Порожньо або незрозуміло — повертаємо спільну трійку: краще звичні три
+ * періоди, ніж порожній список і неоформлене замовлення.
+ */
+export function windowsFrom(
+  labels: Record<string, string> | null | undefined,
+): Slot[] {
+  const out: Slot[] = []
+  for (const raw of Object.values(labels ?? {})) {
+    const m = String(raw ?? '').match(/^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/)
+    if (!m) continue
+    const [, from, to] = m
+    if (out.some(s => s.from === from && s.to === to)) continue
+    out.push({ label: `${from}-${to}`, from, to })
+  }
+  return out.length ? out.sort((a, b) => minutesOf(a.from) - minutesOf(b.from)) : SLOTS
+}
+
+/**
  * Які періоди доступні на вказану дату.
  *
  * Для майбутніх днів доступні всі. Для сьогодні відпадають ті, до початку
  * яких лишилось менше за буфер — і ті, що вже тривають або минули.
+ *
+ * Вікна передаються ззовні, бо вони різні в різних складів: Гуртівня
+ * возить до двадцятої двома вікнами 14:00-18:00 і 18:00-20:00, решта —
+ * 14:00-17:00 і 17:00-20:00. Спільна трійка обрізала гуртівняному
+ * оператору вечір о 16:40, коли її вікно ще навіть не починалось.
  */
 export function slotsForDate(
   date: string,
   buffer: number = BUFFER_MINUTES,
   now = new Date(),
+  windows: Slot[] = SLOTS,
 ): SlotAvailability[] {
   const today = kyivToday(now)
 
   if (date < today) {
-    return SLOTS.map(s => ({ ...s, available: false, reason: 'дата минула' }))
+    return windows.map(s => ({ ...s, available: false, reason: 'дата минула' }))
   }
   if (date > today) {
-    return SLOTS.map(s => ({ ...s, available: true, reason: null }))
+    return windows.map(s => ({ ...s, available: true, reason: null }))
   }
 
   const nowMin = kyivMinutesNow(now)
-  return SLOTS.map(s => {
+  return windows.map(s => {
     const starts = minutesOf(s.from)
     const closesAt = starts - buffer
     if (nowMin >= minutesOf(s.to)) return { ...s, available: false, reason: 'період минув' }
@@ -94,13 +124,22 @@ const fmt = (minutes: number) =>
 export function firstAvailable(
   buffer: number = BUFFER_MINUTES,
   now = new Date(),
+  windows: Slot[] = SLOTS,
 ): { date: string; slot: string } {
   const today = kyivToday(now)
-  const free = slotsForDate(today, buffer, now).find(s => s.available)
+  const free = slotsForDate(today, buffer, now, windows).find(s => s.available)
   if (free) return { date: today, slot: free.label }
 
   const tomorrow = new Date(now.getTime() + 864e5)
-  return { date: kyivToday(tomorrow), slot: SLOTS[0].label }
+  return { date: kyivToday(tomorrow), slot: windows[0].label }
 }
 
-export const isValidSlot = (label: string) => SLOTS.some(s => s.label === label)
+/**
+ * Чи схоже це на період узагалі.
+ *
+ * Доти звіряли зі спільною трійкою — і «18:00-20:00» Гуртівні не
+ * проходило перевірку, хоч саме його показував сайт. Справжню ж
+ * перевірку робить `slotsForDate` із вікнами складу: вона каже не лише
+ * «такий період є», а й «він ще відкритий».
+ */
+export const isValidSlot = (label: string) => /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(label)

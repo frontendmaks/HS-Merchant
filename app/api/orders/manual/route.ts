@@ -4,7 +4,9 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { currentActor, logOrderEvent } from '@/lib/order-events'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { notifyIntegrations } from '@/lib/integration-webhooks'
-import { isValidSlot, slotsForDate } from '@/lib/delivery-slots'
+import { isValidSlot, slotsForDate, windowsFrom } from '@/lib/delivery-slots'
+import { loadShopHours } from '@/lib/shop-hours'
+import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
 import { getSetting } from '@/lib/settings'
 import {
   MANUAL_PLATFORM, manualExternalId, manualWeight,
@@ -78,8 +80,18 @@ export async function POST(req: NextRequest) {
   const service = createServiceClient()
 
   // Період міг закритись, поки оператор набирав замовлення — буфер на те й є
-  const slotNow = slotsForDate(date, await getSetting(service, 'delivery_buffer_minutes'))
-    .find(s => s.label === slot)
+  const [buffer, hours, periods] = await Promise.all([
+    getSetting(service, 'delivery_buffer_minutes'),
+    loadShopHours(service),
+    loadPeriods(service),
+  ])
+  /* Звіряємо з вікнами того складу, який стоїть у замовленні: у Гуртівні
+     вечір інший, і спільна трійка відмовляла в періоді, що насправді ще
+     відкритий */
+  const slotNow = slotsForDate(
+    date, buffer, new Date(),
+    windowsFrom(labelsFor(hours, periods, body.warehouse)),
+  ).find(s => s.label === slot)
   if (!slotNow?.available) {
     return NextResponse.json(
       { error: `Період ${slot} уже недоступний${slotNow?.reason ? ` — ${slotNow.reason}` : ''}` },

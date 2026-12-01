@@ -15,7 +15,9 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { currentActor, logOrderEvent } from '@/lib/order-events'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { notifyIntegrations } from '@/lib/integration-webhooks'
-import { isValidSlot } from '@/lib/delivery-slots'
+import { isValidSlot, windowsFrom } from '@/lib/delivery-slots'
+import { loadShopHours } from '@/lib/shop-hours'
+import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
 import { resolveAddress } from '@/lib/delivery-zones'
 import { withDelivery, isDeliveryLine } from '@/lib/delivery-fee'
 import { sendOrderSheet, PICKING_STAGE } from '@/lib/bitrix-chat'
@@ -46,7 +48,15 @@ export async function GET(
   ])
 
   if (!order) return NextResponse.json({ error: 'Замовлення не знайдено' }, { status: 404 })
-  return NextResponse.json({ order, items: items ?? [] })
+
+  /* Періоди на вибір — цього складу. Гуртівня возить до двадцятої двома
+     вікнами, і пропонувати їй чужі 17:00-20:00 означає зіпсувати
+     замовлення правкою */
+  const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
+  const slots = windowsFrom(labelsFor(hours, periods, order.warehouse as string | null))
+    .map(s => s.label)
+
+  return NextResponse.json({ order, items: items ?? [], slots })
 }
 
 /**

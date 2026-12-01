@@ -28,6 +28,8 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
   const [warehouse, setWarehouse] = useState('')
   const [date, setDate] = useState('')
   const [slot, setSlot] = useState('')
+  /* Вікна доставки цього складу — їх віддає сервер разом із замовленням */
+  const [slotOptions, setSlotOptions] = useState<string[]>(SLOTS.map(s => s.label))
   const [zone, setZone] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   /** Чи був рядок доставки в замовленні, коли ми його відкрили */
@@ -48,6 +50,7 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
       setWarehouse(d.order.warehouse ?? '')
       setDate(d.order.delivery_date ?? '')
       setSlot(d.order.delivery_slot ?? '')
+      if (Array.isArray(d.slots) && d.slots.length) setSlotOptions(d.slots as string[])
       setZone(d.order.delivery_zone ?? null)
 
       interface Item {
@@ -213,10 +216,10 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
                   {/* Період угоди може бути не з наших трьох — «16:00-19:30»
                       домовили з клієнтом окремо. Показуємо його як є, інакше
                       поле виглядає порожнім, хоч період у замовленні стоїть */}
-                  {slot && !SLOTS.some(s => s.label === slot) && (
+                  {slot && !slotOptions.includes(slot) && (
                     <option value={slot}>{slot} (домовлено окремо)</option>
                   )}
-                  {SLOTS.map(s => <option key={s.label} value={s.label}>{s.label}</option>)}
+                  {slotOptions.map(l => <option key={l} value={l}>{l}</option>)}
                 </select>
               </div>
             </div>

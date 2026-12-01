@@ -150,6 +150,15 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
   const [date, setDate] = useState(initial.date)
   const [slot, setSlot] = useState(initial.slot)
   const [slots, setSlots] = useState<SlotOption[]>(initial.slots)
+  /**
+   * Чи оператор сам обрав дату.
+   *
+   * Доти дату підставляли ще не знаючи складу — і о 16:45 форма
+   * пропонувала завтра, хоч Гуртівня в цей час ще бере на сьогодні.
+   * Поки оператор дати не торкався, посуваємось на найраніше можливе
+   * для його складу; щойно обрав — не чіпаємо.
+   */
+  const [dateChosen, setDateChosen] = useState(false)
 
   const [lines, setLines] = useState<Line[]>([])
   const [saving, setSaving] = useState(false)
@@ -258,14 +267,16 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
   }
 
   /** Адреса → склад і періоди. Запитуємо, коли оператор дописав адресу. */
-  const resolve = useCallback(async (addr: string, when: string) => {
-    if (addr.trim().length < 5) return
+  const resolve = useCallback(async (addr: string, when: string, wh: string) => {
+    /* Склад, обраний руками, — теж привід перепитати: періоди в нього
+       свої, і без запиту оператор бачив би чужі вікна */
+    if (addr.trim().length < 5 && !wh) return
     setResolving(true)
     try {
       const r = await fetch('/api/orders/manual/resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: addr, date: when }),
+        body: JSON.stringify({ address: addr, date: when, warehouse: wh || null }),
       })
       const d = await r.json()
       setSlots(d.slots ?? [])
@@ -273,6 +284,14 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
       setZoneNote(d.note ?? null)
       setCoords(d.coordinates ?? null)
       if (d.warehouse) setWarehouse(d.warehouse)
+
+      // Дата ще наша, а склад уже відомий — беремо найраніше, що він повезе
+      if (!dateChosen && d.earliest?.date && d.earliest.date !== when) {
+        setDate(d.earliest.date)
+        setSlot(d.earliest.slot)
+        return
+      }
+
       // Якщо обраний період закрився, пересуваємось на перший доступний
       const free = (d.slots ?? []).find((s: SlotOption) => s.available)
       if (free && !(d.slots ?? []).find((s: SlotOption) => s.label === slot && s.available)) {
@@ -281,13 +300,13 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
     } finally {
       setResolving(false)
     }
-  }, [slot])
+  }, [slot, dateChosen])
 
   const addrTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     if (addrTimer.current) clearTimeout(addrTimer.current)
-    addrTimer.current = setTimeout(() => void resolve(address, date), 700)
-  }, [address, date, resolve])
+    addrTimer.current = setTimeout(() => void resolve(address, date, warehouse), 700)
+  }, [address, date, warehouse, resolve])
 
   /*
    * Оператор називає клієнту суму вголос, тож доставку він має бачити
@@ -543,7 +562,10 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
               <label className="text-zinc-400 text-xs block mb-1">
                 Дата доставки <span className="text-red-500">*</span>
               </label>
-              <input type="date" value={date} onChange={e => setDate(e.target.value)} className={field} />
+              <input
+                type="date" value={date} className={field}
+                onChange={e => { setDateChosen(true); setDate(e.target.value) }}
+              />
             </div>
             <div>
               <label className="text-zinc-400 text-xs block mb-1">

@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { currentActor } from '@/lib/order-events'
 import { resolveAddress, GeocoderUnavailable } from '@/lib/delivery-zones'
-import { slotsForDate, firstAvailable } from '@/lib/delivery-slots'
+import { slotsForDate, firstAvailable, windowsFrom } from '@/lib/delivery-slots'
 import { getSetting } from '@/lib/settings'
+import { loadShopHours } from '@/lib/shop-hours'
+import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
 
 /**
  * POST /api/orders/manual/resolve
@@ -17,8 +19,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { address, date } = await req.json().catch(() => ({})) as
-    { address?: string; date?: string }
+  const { address, date, warehouse } = await req.json().catch(() => ({})) as
+    { address?: string; date?: string; warehouse?: string }
 
   const service = createServiceClient()
 
@@ -48,7 +50,27 @@ export async function POST(req: NextRequest) {
   }
 
   const buffer = await getSetting(service, 'delivery_buffer_minutes')
-  const when = date || firstAvailable(buffer).date
+
+  /*
+   * Періоди — того складу, звідки поїде.
+   *
+   * Склад беремо спершу з адреси, а як вона мовчить — той, що оператор
+   * обрав руками. Інакше Гуртівні показувались чужі вікна, і її вечір
+   * закривався на годину раніше, ніж вона возить.
+   */
+  const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
+  const windows = windowsFrom(labelsFor(hours, periods, resolved.warehouse ?? warehouse ?? null))
+
+  /*
+   * Найраніше, коли цей склад ще повезе.
+   *
+   * Форма підставляє дату до того, як відомий склад, — і о 16:45
+   * пропонувала Гуртівні завтра, хоч її вечірнє вікно відкрите до
+   * 17:40. Віддаємо найраніше разом із періодами: якщо оператор дати
+   * ще не чіпав, форма посунеться на неї сама.
+   */
+  const earliest = firstAvailable(buffer, new Date(), windows)
+  const when = date || earliest.date
 
   return NextResponse.json({
     zone: resolved.zone,
@@ -57,6 +79,7 @@ export async function POST(req: NextRequest) {
     coordinates: resolved.point ? { lat: resolved.point.lat, lng: resolved.point.lng } : null,
     matched_address: resolved.point?.display_name ?? null,
     date: when,
-    slots: slotsForDate(when, buffer),
+    earliest,
+    slots: slotsForDate(when, buffer, new Date(), windows),
   })
 }
