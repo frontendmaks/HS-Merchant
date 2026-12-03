@@ -109,6 +109,46 @@ export async function slotLabel(id: string | null | undefined): Promise<string |
   return learned.get(key) ?? KNOWN[key] ?? null
 }
 
+/**
+ * Основні вікна дня — ті, якими живе склад і дошка.
+ *
+ * Решта значень поля — погодинні й домовлені окремо; вони стоять в
+ * угоді тоді, коли їх туди поставили руками, і підміняти ними щось
+ * інше не можна.
+ */
+const MAIN = ['26', '27', '345']
+
+/**
+ * Вікно, у яке потрапляє період, якого в полі немає.
+ *
+ * З 16 листопада Гуртівня возить «14:00-18:00» і «18:00-20:00», а
+ * поле угоди таких значень не знає — у ньому досі три старі вікна.
+ * Доти це означало порожній період: угода йшла в Бітрікс без години,
+ * і чинна інтеграція малювала в картці перше значення зі списку —
+ * «11:00-14:00». Склад бачив ранок там, де замовлення на вечір.
+ *
+ * Тому ставимо вікно, яке накриває наш початок: 18:00 збирають у
+ * вечірньому, 14:00 — у післяобідньому. Підпис у картці лишиться
+ * старим, та розбіжність на годину видно в самій картці — автопілот
+ * дописує її в «Перевірити», — а ранок замість вечора не видно нічим.
+ */
+function covering(want: string): number | '' {
+  const start = slotStartMinutes(want)
+  if (start == null) return ''
+
+  const windows = MAIN
+    .map(id => ({ id, from: slotStartMinutes(learned.get(id) ?? KNOWN[id] ?? '') }))
+    .filter((w): w is { id: string; from: number } => w.from != null)
+    .sort((a, b) => a.from - b.from)
+
+  if (!windows.length) return ''
+
+  // Раніше за всі вікна — значить ранкове: о 9:30 збирають із
+  // одинадцятою, бо раніше склад не починає
+  const fit = [...windows].reverse().find(w => w.from <= start)
+  return Number((fit ?? windows[0]).id)
+}
+
 /** Значення поля за підписом — щоб записати період назад в угоду */
 export async function slotId(label: string | null | undefined): Promise<number | ''> {
   const want = normalizeSlot(String(label ?? ''))
@@ -120,7 +160,7 @@ export async function slotId(label: string | null | undefined): Promise<number |
   // Те саме міркування, що й у `slotLabel`: пам'ять — запасний варіант
   for (const [id, text] of Object.entries(KNOWN)) if (text === want) return Number(id)
 
-  return ''
+  return covering(want)
 }
 
 /** Початок періоду у хвилинах від опівночі — щоб знайти йому місце */
