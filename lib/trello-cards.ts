@@ -50,6 +50,27 @@ function slotInDesc(desc: string): string | null {
   return m ? m[1] : null
 }
 
+/**
+ * Період у картці — той, що в замовленні.
+ *
+ * Картку малює чинна інтеграція з поля угоди, а поле знає лише три
+ * старі вікна. Гуртівня возить «14:00-18:00» і «18:00-20:00», і в
+ * картці на її замовлення стояло то «17:00 - 20:00», то — коли поле
+ * лишалось порожнім — «11:00 - 14:00». Вечірній ящик опинявся в
+ * ранковому рядку, і дізнавались про це вже від кур'єра.
+ *
+ * Період у замовленні — те, що покупець обрав і що йому назвали, тож
+ * він і головний. Переписуємо його і в назві, і в описі: комірник з
+ * кур'єром читають картку, а не угоду.
+ */
+const SLOT_IN_DESC = /(Період доставки\s*\*{0,2}\s*)(\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2})/u
+const SLOT_IN_NAME = /(Період\s+)(\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2})/u
+
+export function withOurSlot(text: string, slot: string | null | undefined): string {
+  if (!slot) return text
+  return text.replace(SLOT_IN_DESC, `$1${slot}`).replace(SLOT_IN_NAME, `$1${slot}`)
+}
+
 /** Усі телефони, що трапляються в картці, у вигляді ключів */
 function phonesIn(text: string): string[] {
   const out = new Set<string>()
@@ -137,11 +158,11 @@ function issuesOf(card: TrelloCard, order: OrderRow): string[] {
        * Період у картці й у замовленні мають збігатись.
        *
        * Везе кур'єр за карткою, а правлять замовлення в Мерчанті — і
-       * якщо вони розійшлись, хтось приїде не в ту годину. Розкладаємо
-       * картку за періодом замовлення (він із угоди, і він головний), а
-       * про розбіжність кажемо вголос.
+       * якщо вони розійшлись, хтось приїде не в ту годину. Тому період
+       * у картці переписуємо на той, що в замовленні, і про виправлення
+       * кажемо вголос: хто вже бачив стару годину, має про це знати.
        */
-      out.push(`період у картці ${cardSlot}, у замовленні ${order.delivery_slot}`)
+      out.push(`період у картці був ${cardSlot} — виправлено на ${order.delivery_slot}`)
     }
 
     if (!order.delivery_date) out.push('в угоді не заповнена дата доставки')
@@ -479,12 +500,17 @@ export async function enrichNewCards(
         }
       }
 
+      // Година в назві — та сама, що в замовленні
+      const named = withOurSlot(fields.name ?? card.name, order.delivery_slot)
+      if (named !== card.name) fields.name = named.slice(0, 16_384)
+
       // Перелік хиб складено — тепер він і в картці, і в підсумку проходу
       if (issues.length) {
         result.problems.push({ card: card.name.slice(0, 60), number: order.manual_number, issues })
       }
 
-      const desc = `${stripOurs(card.desc)}\n\n${ourBlock(order, issues)}`
+      const desc =
+        `${withOurSlot(stripOurs(card.desc), order.delivery_slot)}\n\n${ourBlock(order, issues)}`
       if (desc.trim() !== card.desc.trim()) fields.desc = desc
 
 
@@ -849,6 +875,10 @@ ${card.desc}`
           : `${want} ${card.name}`).slice(0, 16_384)
       }
 
+      // І тут година має бути та, що в замовленні
+      const named = withOurSlot(fields.name ?? card.name, order.delivery_slot)
+      if (named !== card.name) fields.name = named.slice(0, 16_384)
+
       /*
        * Наш блок в описі теж має казати правду.
        *
@@ -856,7 +886,8 @@ ${card.desc}`
        * колонку, а в описі лишається стара назва. Комірник читає опис,
        * а не те, у якій колонці картка лежить.
        */
-      const desc = `${stripOurs(card.desc)}\n\n${ourBlock(order, issuesOf(card, order))}`
+      const desc = `${withOurSlot(stripOurs(card.desc), order.delivery_slot)}\n\n`
+        + ourBlock(order, issuesOf(card, order))
       if (desc.trim() !== card.desc.trim()) fields.desc = desc
 
       if (Object.keys(fields).length) {

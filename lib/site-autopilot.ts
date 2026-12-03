@@ -22,6 +22,7 @@ import { reserveNumber, linkNumber, repairSheetRows } from '@/lib/manual-registe
 import { bitrix } from '@/lib/bitrix'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { CLOSED_STAGES, stageId } from '@/lib/bitrix-stages'
+import { SLOT_FIELD, slotId, slotLabel, normalizeSlot } from '@/lib/bitrix-slots'
 
 type Service = ReturnType<typeof createServiceClient>
 
@@ -695,6 +696,27 @@ async function autoProcessSiteOrdersUnlocked(
           if (reserved.note) problems.push(reserved.note)
         } else {
           problems.push(reserved.note ?? 'номер із журналу не взявся')
+        }
+      }
+
+      /*
+       * Період в угоді — той, що в замовленні.
+       *
+       * Сайт ставить у поле номер вікна зі свого списку, а підпис цього
+       * номера в Бітріксі спільний на всю мережу: Гуртівні, яка возить
+       * до двадцятої одним вікном з вісімнадцятої, він каже «17:00 -
+       * 20:00». Картку малюють із цього підпису — і склад читає чужу
+       * годину.
+       *
+       * Ставимо значення, підпис якого дослівно збігається з нашим
+       * періодом. Немає такого — не чіпаємо: домовлене окремо вікно
+       * («16:00-19:30») краще лишити, ніж підмінити схожим.
+       */
+      if (order.delivery_slot && order.bitrix_deal_id) {
+        const id = await slotId(order.delivery_slot)
+        const back = id ? await slotLabel(String(id)) : null
+        if (id && back && normalizeSlot(back) === normalizeSlot(order.delivery_slot)) {
+          crm[SLOT_FIELD] = String(id)
         }
       }
 
