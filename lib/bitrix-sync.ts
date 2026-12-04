@@ -444,6 +444,8 @@ async function syncSiteOrdersUnlocked(
             ? Number(deal.UF_CRM_1607510002583) || null
             : null,
           customer_comment: deal.COMMENTS?.trim() || null,
+          /* За назвою впізнаємо заявки на сети — див. `lib/order-sets.ts` */
+          deal_title: deal.TITLE?.trim() || null,
           // Перелік теж лишаємо старим, коли складу не знаємо
           ...(knownRows ? {
             items: rows.map(r =>

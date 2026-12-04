@@ -116,6 +116,9 @@ const nav = [
       {
         href: '/orders/site', label: 'Сайт', roles: PAGE_ROLES.orders,
         children: [
+          // Заявки на сети з сайту — їх спершу обдзвонюють, тож вони в
+          // окремому списку, а не в черзі дня
+          { href: '/orders/site/sets', label: 'Сети', roles: PAGE_ROLES.orders },
           { href: '/orders/site/periods', label: 'Періоди', roles: PAGE_ROLES.orders },
           { href: '/orders/zones', label: 'Зони доставки', roles: PAGE_ROLES.orders },
         ],

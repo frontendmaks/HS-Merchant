@@ -17,6 +17,7 @@ import EditButton from './EditButton'
 import MergePreorders from './MergePreorders'
 import DeleteButton from './DeleteButton'
 import OperatorNote from '../OperatorNote'
+import { heldAsSet, NOT_HELD_SET_FILTER } from '@/lib/order-sets'
 
 /**
  * Замовлення з сайту й телефону.
@@ -51,6 +52,9 @@ interface Row {
   operator_comment: string | null
   /** courier — наш кур'єр, np — Нова Пошта */
   shipping: string | null
+  /** Назва угоди — за нею впізнаємо сети */
+  deal_title: string | null
+  call_status: string | null
   /** Оцінка клієнта, якщо він її лишив */
   review?: { rating: number; comment: string | null }[] | null
 }
@@ -199,7 +203,7 @@ export default async function SiteOrdersPage({
 
   const supabase = createServiceClient()
 
-  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, customer_comment, operator_comment, shipping, review:order_reviews(rating, comment)'
+  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, customer_comment, operator_comment, shipping, deal_title, call_status, review:order_reviews(rating, comment)'
 
   const pager = <T,>(q: unknown) => q as unknown as {
     range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
@@ -222,7 +226,9 @@ export default async function SiteOrdersPage({
       .in('platform', [...SITE_PLATFORMS]).is('auto_done_at', null)
       // Той самий горизонт, що й в огляду: старе в черзі не рахуємо
       .gte('delivery_date', horizon)
-      .not('status', 'in', '("Виконано","Скасовано","Повернено","Не вдалося")'),
+      .not('status', 'in', '("Виконано","Скасовано","Повернено","Не вдалося")')
+      // Огляд їх не бере — і в черзі огляду їх не рахуємо
+      .or(NOT_HELD_SET_FILTER),
 
     supabase.from('app_settings').select('value').eq('key', 'autopilot_now').maybeSingle(),
 
@@ -295,8 +301,15 @@ export default async function SiteOrdersPage({
   const warehouses = [...new Set((zonesRes.data ?? []).map(z => z.warehouse as string))].sort()
 
   const seenIds = new Set([...dated, ...undated].map(o => o.id))
+  /*
+   * Непідтверджені сети живуть у своєму списку — «Сети».
+   *
+   * Їхня дата — заглушка форми сайту, а не день доставки, тож у черзі
+   * дня вони лише плутали б: виглядали б замовленням на завтра, якого
+   * ніхто не погоджував.
+   */
   const inScope = [...dated, ...undated,
-    ...awaitingNp.filter(o => !seenIds.has(o.id))]
+    ...awaitingNp.filter(o => !seenIds.has(o.id))].filter(o => !heldAsSet(o))
 
   /*
    * Зріз дня: склад, період, джерело, пошук.

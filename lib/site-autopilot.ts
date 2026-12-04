@@ -22,6 +22,7 @@ import { reserveNumber, linkNumber, repairSheetRows } from '@/lib/manual-registe
 import { bitrix } from '@/lib/bitrix'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { CLOSED_STAGES, stageId } from '@/lib/bitrix-stages'
+import { NOT_HELD_SET_FILTER } from '@/lib/order-sets'
 import { SLOT_FIELD, slotId, slotLabel, normalizeSlot } from '@/lib/bitrix-slots'
 
 type Service = ReturnType<typeof createServiceClient>
@@ -428,6 +429,15 @@ async function autoProcessSiteOrdersUnlocked(
       .is('auto_done_at', null)
       .gte('delivery_date', horizon)
       .not('status', 'in', `(${CLOSED_STAGES.map(s => `"${s}"`).join(',')})`)
+      /*
+       * Непідтверджений сет не оглядаємо.
+       *
+       * Дата в ньому — «завтра» за замовчуванням форми, а не домовленість
+       * із клієнтом. Огляд узяв би на неї номер ящика й записав його в
+       * Бітрікс, хоча везти завтра ніхто не збирається. Після дзвінка
+       * оператора сет повертається в чергу вже з погодженим днем.
+       */
+      .or(NOT_HELD_SET_FILTER)
 
     // Названі замовлення — коли Бітрікс щойно сказав, що саме змінилось
     if (orderIds?.length) query = query.in('id', orderIds)
