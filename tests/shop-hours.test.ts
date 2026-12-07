@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { hoursFromCityData, slotFromShopHours } from '@/lib/shop-hours'
+import { hoursFromCityData, mergeHours, slotFromShopHours } from '@/lib/shop-hours'
 
 /*
  * З 16 листопада Гуртівня возить інакше за решту складів: її «27» — це
@@ -66,5 +66,45 @@ describe('години доставки по складах', () => {
   it('порожня відповідь сайту не дає порожніх підписів', () => {
     expect(hoursFromCityData(null)).toEqual({})
     expect(hoursFromCityData({ shops: [] })).toEqual({})
+  })
+})
+
+describe('злиття годин', () => {
+  /*
+   * Неділя 6 грудня: сайт показав ті самі вісім складів, але без
+   * вечірнього періоду — недільного розвозу ввечері немає. Копія
+   * перезаписалась, у понеділок сайт віддав заглушку замість даних —
+   * і вечір зник з форми на всіх точках.
+   */
+  const weekday = {
+    'ас 2 онлайн': { 26: '11:00-14:00', 27: '14:00-17:00', 345: '17:00-20:00' },
+    'гуртівня онлайн': { 26: '11:00-14:00', 27: '14:00-18:00', 345: '18:00-20:00' },
+  }
+
+  it('вікно, про яке сайт цього разу змовчав, лишається', () => {
+    const sunday = {
+      'ас 2 онлайн': { 26: '11:00-14:00', 27: '14:00-17:00' },
+      'гуртівня онлайн': { 26: '11:00-14:00', 27: '14:00-18:00' },
+    }
+    expect(mergeHours(weekday, sunday)).toEqual(weekday)
+  })
+
+  it('підпис, який сайт змінив, оновлюється', () => {
+    const changed = { 'гуртівня онлайн': { 27: '14:00-19:00' } }
+    expect(mergeHours(weekday, changed)['гуртівня онлайн']).toEqual({
+      26: '11:00-14:00', 27: '14:00-19:00', 345: '18:00-20:00',
+    })
+  })
+
+  it('новий склад і нове вікно додаються', () => {
+    const more = { 'ме тт іскра': { 27: '14:00-17:00' } }
+    const out = mergeHours(weekday, more)
+    expect(out['ме тт іскра']).toEqual({ 27: '14:00-17:00' })
+    expect(Object.keys(out)).toHaveLength(3)
+  })
+
+  it('порожня новина нічого не псує', () => {
+    expect(mergeHours(weekday, {})).toEqual(weekday)
+    expect(mergeHours({}, weekday)).toEqual(weekday)
   })
 })

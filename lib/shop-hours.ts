@@ -64,6 +64,30 @@ export function hoursFromCityData(data: { shops?: CityShop[] } | null): ShopHour
   return out
 }
 
+/**
+ * Злиття старої копії з новою — вікна лише додаються, не зникають.
+ *
+ * Відповідь сайту залежить від дня, у який її спитати. 6 грудня, у
+ * неділю, прохід о 5:00 отримав вісім складів і п'ятнадцять вікон
+ * замість двадцяти одного: недільного вечірнього розвозу немає, і
+ * сайт просто не показав період 345. Копія перезаписалась — а в
+ * понеділок сайт відповів сторінкою-заглушкою замість даних, тож
+ * повернути вікно не було звідки. Форма оператора й сторінка
+ * «Періоди» показували два вікна з трьох: вечір зник на всіх точках.
+ *
+ * Тому прохід більше не затирає складу його вікна: підписи, які сайт
+ * назвав, оновлюються, нові додаються, а ті, про які він цього разу
+ * змовчав, лишаються. Вікно, яке справді прибрали, прибирається
+ * руками — на тій самій сторінці «Періоди», де його й видно.
+ */
+export function mergeHours(previous: ShopHours, fresh: ShopHours): ShopHours {
+  const out: ShopHours = { ...previous }
+  for (const [shop, slots] of Object.entries(fresh)) {
+    out[shop] = { ...(previous[shop] ?? {}), ...slots }
+  }
+  return out
+}
+
 /** Підпис періоду для цього складу, або null — тоді питаємо Бітрікс */
 export function slotFromShopHours(
   hours: ShopHours | null | undefined,
@@ -89,13 +113,16 @@ export async function refreshShopHours(
     const res = await fetch(CITY_DATA_URL, { signal: AbortSignal.timeout(20_000) })
     if (!res.ok) return { shops: 0, slots: 0, error: `Сайт відповів ${res.status}` }
 
-    const hours = hoursFromCityData(await res.json())
-    const shops = Object.keys(hours).length
+    const fresh = hoursFromCityData(await res.json())
+    const shops = Object.keys(fresh).length
     /*
      * Порожня відповідь — це збій сайту, а не склади без годин.
      * Затирати нею свою копію означало б лишитись без підписів узагалі.
      */
     if (!shops) return { shops: 0, slots: 0, error: 'Сайт не віддав жодного складу з годинами' }
+
+    /* Вікна додаються й уточнюються, але не зникають — див. `mergeHours` */
+    const hours = mergeHours(await loadShopHours(service), fresh)
 
     await service.from('app_settings').upsert({
       key: SHOP_HOURS_KEY, value: hours, updated_at: new Date().toISOString(),
