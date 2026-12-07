@@ -21,12 +21,9 @@
  */
 import { createServiceClient } from '@/lib/supabase/service'
 import { normalizeSlot } from '@/lib/bitrix-slots'
+import { fetchCityData, type CityData } from '@/lib/site-city-data'
 
 type Service = ReturnType<typeof createServiceClient>
-
-const CITY_DATA_URL =
-  'https://halytska-svizhyna.ua/wp-admin/admin-ajax.php?action=get_city_data&city=' +
-  encodeURIComponent('Львів') + '&lang=uk'
 
 /** Ключ, під яким копія годин лежить у налаштуваннях */
 export const SHOP_HOURS_KEY = 'shop_delivery_hours'
@@ -108,12 +105,14 @@ export function slotFromShopHours(
  */
 export async function refreshShopHours(
   service: Service,
+  /* Та сама відповідь сайту, що й для карти зон, — питати двічі ні до чого */
+  preloaded?: CityData | null,
 ): Promise<{ shops: number; slots: number; error?: string }> {
   try {
-    const res = await fetch(CITY_DATA_URL, { signal: AbortSignal.timeout(20_000) })
-    if (!res.ok) return { shops: 0, slots: 0, error: `Сайт відповів ${res.status}` }
+    const data = preloaded ?? (await fetchCityData()).data
+    if (!data) return { shops: 0, slots: 0, error: 'Сайт не віддав даних про місто' }
 
-    const fresh = hoursFromCityData(await res.json())
+    const fresh = hoursFromCityData(data)
     const shops = Object.keys(fresh).length
     /*
      * Порожня відповідь — це збій сайту, а не склади без годин.

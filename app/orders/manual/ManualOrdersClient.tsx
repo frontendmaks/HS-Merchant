@@ -142,6 +142,21 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
   const [comment, setComment] = useState('')
 
   const [warehouse, setWarehouse] = useState<string>('')
+  /**
+   * Склад назвала людина, а не адреса.
+   *
+   * Буває, що везти треба не з того магазину, який випливає з зони:
+   * там немає товару, там ремонт, клієнт домовився окремо. Адреса при
+   * цьому лишається та сама, тож перерахунок за нею повертав би свій
+   * склад щоразу — і вибір оператора не доживав би до збереження.
+   *
+   * Тому обраний руками склад закріплюється: запит за адресою й далі
+   * ходить (періоди в кожного складу свої), але складу вже не чіпає, а
+   * в замовленні лишається слід, що його вказали вручну.
+   */
+  const [warehousePinned, setWarehousePinned] = useState(false)
+  /** Який склад вийшов би з адреси — щоб показати різницю вголос */
+  const [zoneWarehouse, setZoneWarehouse] = useState<string | null>(null)
   const [zone, setZone] = useState<string | null>(null)
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null)
   const [zoneNote, setZoneNote] = useState<string | null>(null)
@@ -189,7 +204,16 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
   useEffect(() => {
     if (phoneTimer.current) clearTimeout(phoneTimer.current)
     // «+38» саме по собі — ще не пошук: інакше підказки падають на порожнє поле
-    if (phone.replace(/\D/g, '').length < 4 || picked?.phone === phone) {
+    /*
+     * Обраний клієнт підказок більше не просить.
+     *
+     * Звірялись рядки: у підказці номер лежить як «380677372857», а в
+     * полі після вибору стоїть «+380677372857». Рядки різні — умова не
+     * спрацьовувала, пошук ішов знову, і список, який щойно закрився,
+     * тут-таки відкривався назад. Оператор вибирав людину, а випадайка
+     * лишалась висіти поверх полів.
+     */
+    if (phone.replace(/\D/g, '').length < 4 || (picked && phoneKey(phone) === picked.key)) {
       setByPhone([]); return
     }
     phoneTimer.current = setTimeout(async () => {
@@ -260,6 +284,7 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
         setAddress('')
         // Склад випливав із тієї адреси — разом із нею й зникає
         setWarehouse(''); setZone(null); setZoneNote(null)
+        setWarehousePinned(false); setZoneWarehouse(null)
       }
     }
     setPicked(null)
@@ -283,7 +308,9 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
       setZone(d.zone ?? null)
       setZoneNote(d.note ?? null)
       setCoords(d.coordinates ?? null)
-      if (d.warehouse) setWarehouse(d.warehouse)
+      setZoneWarehouse(d.warehouse ?? null)
+      // Вибір людини важить більше за вирахуваний з адреси — див. `warehousePinned`
+      if (d.warehouse && !warehousePinned) setWarehouse(d.warehouse)
 
       // Дата ще наша, а склад уже відомий — беремо найраніше, що він повезе
       if (!dateChosen && d.earliest?.date && d.earliest.date !== when) {
@@ -300,7 +327,7 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
     } finally {
       setResolving(false)
     }
-  }, [slot, dateChosen])
+  }, [slot, dateChosen, warehousePinned])
 
   const addrTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
@@ -375,6 +402,10 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
         body: JSON.stringify({
           customer_name: name, customer_phone: phone, address,
           warehouse: warehouse || null, delivery_zone: zone,
+          /* Щоб огляд не переставив склад назад і щоб це лишилось в історії */
+          warehouse_pinned: warehousePinned,
+          /* Від чого відступили — це й буде «було → стало» в історії */
+          zone_warehouse: warehousePinned ? zoneWarehouse : null,
           delivery_date: date, delivery_slot: slot,
           comment: comment || null,
           lines: lines.map(({ key, ...l }) => l),   // eslint-disable-line @typescript-eslint/no-unused-vars
@@ -535,13 +566,42 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
             <label className="text-zinc-400 text-xs block mb-1">
               Склад замовлення <span className="text-red-500">*</span>
               {resolving && <span className="text-zinc-600"> · визначаємо…</span>}
-              {zone && !resolving && <span className="text-emerald-500"> · за адресою ({zone})</span>}
+              {warehousePinned && !resolving && (
+                <span className="text-amber-500"> · вказано вручну</span>
+              )}
+              {zone && !resolving && !warehousePinned && (
+                <span className="text-emerald-500"> · за адресою ({zone})</span>
+              )}
             </label>
-            <select value={warehouse} onChange={e => setWarehouse(e.target.value)} className={field}>
+            <select
+              value={warehouse}
+              onChange={e => { setWarehouse(e.target.value); setWarehousePinned(!!e.target.value) }}
+              className={field}
+            >
               <option value="">— оберіть склад —</option>
               {warehouses.map(w => <option key={w} value={w}>{w}</option>)}
             </select>
             {zoneNote && <div className="text-amber-400 text-xs mt-1">{zoneNote}</div>}
+
+            {/*
+              * Видно, від чого саме відступили.
+              *
+              * Склад вручну ставлять свідомо, але помилитись у списку
+              * легко, а наслідок цього бачить уже комірник. Тож поруч
+              * стоїть той склад, що випливає з адреси, і одним дотиком
+              * можна повернутись до нього.
+              */}
+            {warehousePinned && zoneWarehouse && zoneWarehouse !== warehouse && (
+              <div className="text-zinc-500 text-xs mt-1">
+                За адресою вийшов би {zoneWarehouse} —{' '}
+                <button
+                  onClick={() => { setWarehouse(zoneWarehouse); setWarehousePinned(false) }}
+                  className="text-zinc-300 underline hover:text-white"
+                >
+                  повернути
+                </button>
+              </div>
+            )}
 
             {/* Склад не визначився сам — показуємо карту: вулицю на ній
                 видно краще, ніж її назву в довіднику */}
@@ -551,7 +611,9 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
                   point={coords}
                   zones={zones}
                   warehouse={warehouse}
-                  onPick={(w, z) => { setWarehouse(w); setZone(z); setZoneNote(null) }}
+                  onPick={(w, z) => {
+                    setWarehouse(w); setZone(z); setZoneNote(null); setWarehousePinned(true)
+                  }}
                 />
               </div>
             )}

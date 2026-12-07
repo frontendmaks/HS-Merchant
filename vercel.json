@@ -25,6 +25,10 @@
       "schedule": "0 5 * * *"
     },
     {
+      "path": "/api/cron/zones",
+      "schedule": "0 11 * * *"
+    },
+    {
       "path": "/api/cron/customers",
       "schedule": "0 2 * * *"
     },

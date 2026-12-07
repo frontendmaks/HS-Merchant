@@ -32,6 +32,10 @@ export async function POST(req: NextRequest) {
     customer_phone?: string
     address?: string
     warehouse?: string | null
+    /** Склад обрала людина, а не адреса — див. запис про це нижче */
+    warehouse_pinned?: boolean
+    /** Який склад вийшов би з адреси — щоб історія показала, від чого відступили */
+    zone_warehouse?: string | null
     delivery_zone?: string | null
     delivery_date?: string
     delivery_slot?: string
@@ -159,8 +163,16 @@ export async function POST(req: NextRequest) {
       delivery_slot: slot,
       delivery_zone: body?.delivery_zone ?? null,
       warehouse: body?.warehouse ?? null,
-      // Склад назвала людина — огляд його не переставляє, лише звіряє
-      warehouse_pinned: !!body?.warehouse,
+      /*
+       * Закріплюємо лише те, що людина обрала сама.
+       *
+       * Доти закріплювався будь-який склад: форма підставляла його з
+       * адреси, і він однаково вважався вибором оператора. Через це
+       * огляд більше ніколи не звіряв склад із зоною — навіть коли
+       * адресу потім виправляли. Тепер форма каже прямо, чи це її
+       * підказка, чи вибір людини всупереч адресі.
+       */
+      warehouse_pinned: body?.warehouse_pinned === true,
       customer_name: name,
       customer_phone: phone,
       address,
@@ -226,11 +238,28 @@ export async function POST(req: NextRequest) {
   await logOrderEvent(service, created.id, 'created', {
     details: {
       number: created.manual_number,
-    number_source: reserved.source,
-    number_note: reserved.note, slot, warehouse: body?.warehouse ?? null,
+      number_source: reserved.source,
+      number_note: reserved.note, slot, warehouse: body?.warehouse ?? null,
+      warehouse_pinned: body?.warehouse_pinned === true,
       lines: lines.length, total,
     },
   }, actor)
+
+  /*
+   * Склад усупереч адресі — окремим рядком в історії.
+   *
+   * У «замовлення надійшло» склад теж записаний, але читають той рядок
+   * як перелік полів, а не як рішення. А це саме рішення: замовлення
+   * поїде не звідти, звідки випливає з зони, і коли завтра питатимуть
+   * чому — відповідь має бути в історії замовлення, з іменем і часом.
+   */
+  if (body?.warehouse_pinned === true && body?.warehouse) {
+    await logOrderEvent(service, created.id, 'warehouse', {
+      old: body?.zone_warehouse ?? null,
+      new: body.warehouse,
+      details: { zone: body?.delivery_zone ?? null, manual: true },
+    }, actor)
+  }
 
   await broadcastOrderChange(created.id, 'items')
   await notifyIntegrations(created.id, 'order.created', service)
