@@ -75,16 +75,15 @@ export async function fetchCityData(): Promise<CityDataResult> {
       const res = await fetch(CITY_DATA_URL, {
         signal: AbortSignal.timeout(12_000),
         /*
-         * Відрекомендовуємось браузером.
+         * Називаємось своїм ім'ям.
          *
-         * Перевірку на боці хостингу запускає не адреса й не частота —
-         * її запускає клієнт, не схожий на людину за екраном. Нам
-         * потрібна рівно та сама відповідь, що й покупцеві, який
-         * відкрив сторінку доставки.
+         * Видавати себе за чужий браузер було б і неправдою, і поганою
+         * опорою: захист на боці хостингу все одно дивиться не лише на
+         * підпис. А от упізнаване ім'я дає те, чого інакше немає, —
+         * можливість пропустити саме нас, не відчиняючи дверей усім.
          */
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-            + 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'User-Agent': 'HS-Merchant/1.0 (панель замовлень Галицької Свіжини)',
           Accept: 'application/json, text/javascript, */*; q=0.01',
           'X-Requested-With': 'XMLHttpRequest',
         },
