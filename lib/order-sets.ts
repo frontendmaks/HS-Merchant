@@ -2,7 +2,7 @@
  * Сети з сайту — заявки, які спершу обдзвонюють, а вже потім везуть.
  *
  * Сайт заводить їх як передзамовлення без жодної позиції: у Бітріксі це
- * угода «Передзамовлення <ім'я> - Різдвяний сет» і сума. Товару сету в
+ * угода «Передзамовлення <ім'я> - Різдвяний сет» (чи «Новорічний сет») і сума. Товару сету в
  * каталозі Бітрікса немає, тож упізнати його можна лише за назвою угоди.
  *
  * Поки оператор не підтвердив заявку, вона живе лише у власному списку:
@@ -12,12 +12,25 @@
  */
 
 /** Назви сетів так, як вони стоять у назві угоди */
-export const SET_PRODUCTS = ['Різдвяний сет'] as const
+export const SET_PRODUCTS = ['Різдвяний сет', 'Новорічний сет'] as const
 
 /** Ціна одного сету — щоб з суми угоди показати, скільки їх замовили */
 export const SET_PRICE: Record<string, number> = {
   'Різдвяний сет': 3290,
+  'Новорічний сет': 4290,
 }
+
+/**
+ * Кожен сет — окремий список: оператори обдзвонюють їх окремо, і
+ * плутати, хто що замовив, не можна. Ключ стоїть в адресі сторінки.
+ */
+export const SET_LISTS: { key: string; product: (typeof SET_PRODUCTS)[number] }[] = [
+  { key: 'rizdvo', product: 'Різдвяний сет' },
+  { key: 'novyi-rik', product: 'Новорічний сет' },
+]
+
+/** Відбір у PostgREST лише одного сету */
+export const setFilter = (product: string) => `deal_title.ilike."*${product}*"`
 
 export type CallStatus = 'no_answer' | 'confirmed' | 'declined'
 
@@ -55,6 +68,3 @@ export const NOT_HELD_SET_FILTER = [
   'call_status.eq.confirmed',
   `and(${SET_PRODUCTS.map(p => `deal_title.not.ilike."*${p}*"`).join(',')})`,
 ].join(',')
-
-/** Відбір лише сетів — для їхнього списку */
-export const SET_ONLY_FILTER = SET_PRODUCTS.map(p => `deal_title.ilike."*${p}*"`).join(',')

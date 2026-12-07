@@ -6,7 +6,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { dealUrl } from '@/lib/bitrix-portal'
 import { SITE_PLATFORMS } from '@/lib/order-source'
-import { SET_ONLY_FILTER, SET_PRICE, setProductOf, type CallStatus } from '@/lib/order-sets'
+import { SET_LISTS, SET_PRICE, setFilter, setProductOf, type CallStatus } from '@/lib/order-sets'
 import OperatorNote from '../../OperatorNote'
 import CallActions from './CallActions'
 
@@ -70,21 +70,30 @@ function prettyPhone(phone: string | null): string {
 export default async function SetsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>
+  searchParams: Promise<{ tab?: string; set?: string }>
 }) {
   const role = await getCurrentRole()
   if (!canAccess('orders', role)) redirect('/')
   const readOnly = role === 'viewer'
-  const { tab = 'todo' } = await searchParams
+  const { tab = 'todo', set } = await searchParams
+  const list = SET_LISTS.find(l => l.key === set) ?? SET_LISTS[0]
 
   const service = createServiceClient()
-  const { data } = await service.from('orders')
-    .select('id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, customer_comment, operator_comment, call_status, called_at, called_by, delivery_date, created_at')
-    .in('platform', [...SITE_PLATFORMS])
-    .or(SET_ONLY_FILTER)
-    .order('created_at', { ascending: false })
-    .limit(1000)
-  const all = (data ?? []) as Row[]
+  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, customer_comment, operator_comment, call_status, called_at, called_by, delivery_date, created_at'
+  const lists = await Promise.all(SET_LISTS.map(async l => {
+    const { data } = await service.from('orders')
+      .select(COLS)
+      .in('platform', [...SITE_PLATFORMS])
+      .or(setFilter(l.product))
+      .order('created_at', { ascending: false })
+      .limit(1000)
+    return (data ?? []) as Row[]
+  }))
+  /* Угоду з назвою обох сетів показуємо лише там, де сет названо першим */
+  const own = (l: (typeof SET_LISTS)[number], rows: Row[]) =>
+    rows.filter(o => setProductOf(o.deal_title) === l.product)
+  const all = own(list, lists[SET_LISTS.indexOf(list)])
+  const todoOf = (rows: Row[]) => rows.filter(TABS[0].match).length
 
   const current = TABS.find(t => t.key === tab) ?? TABS[0]
   const rows = all.filter(current.match)
@@ -106,13 +115,29 @@ export default async function SetsPage({
       <div>
         <h1 className="text-xl sm:text-2xl font-bold">Сети з сайту</h1>
         <p className="text-zinc-400 text-sm mt-0.5">
-          Заявки на Різдвяний сет. Подзвоніть клієнту, домовтеся про день — і після
+          Заявки на {list.product}. Подзвоніть клієнту, домовтеся про день — і після
           підтвердження сет піде в загальну чергу цього дня.
         </p>
       </div>
 
       <div className="flex gap-3 text-sm">
         <Link href="/orders/site" className="text-zinc-400 hover:text-white">← Замовлення (Сайт)</Link>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {SET_LISTS.map((l, i) => {
+          const active = l.key === list.key
+          const todo = todoOf(own(l, lists[i]))
+          return (
+            <Link key={l.key} href={`?set=${l.key}`}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors ${active
+                ? (l.key === 'novyi-rik' ? 'bg-sky-700 text-white' : 'bg-red-700 text-white')
+                : 'bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800'}`}>
+              {l.key === 'novyi-rik' ? '✨ ' : '🎄 '}{l.product}
+              {todo > 0 && <span className="ml-2 px-1.5 rounded bg-white/20 tabular-nums">{todo}</span>}
+            </Link>
+          )
+        })}
       </div>
 
       <div className="bg-zinc-900 rounded-xl border border-zinc-800 px-4 py-3 flex flex-wrap gap-x-8 gap-y-2">
@@ -135,7 +160,7 @@ export default async function SetsPage({
           const count = all.filter(t.match).length
           const active = t.key === current.key
           return (
-            <Link key={t.key} href={`?tab=${t.key}`}
+            <Link key={t.key} href={`?set=${list.key}&tab=${t.key}`}
               className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${active
                 ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'}`}>
               {t.label} <span className="tabular-nums opacity-70">{count}</span>
