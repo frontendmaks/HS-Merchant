@@ -3,8 +3,14 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { currentUserId } from '@/lib/session'
 
-/** Майданчики, баланс яких можна внести руками — решту читаємо самі */
-const MANUAL = ['prom', 'maudau']
+/**
+ * Майданчики, баланс яких можна внести руками.
+ *
+ * Усі три: Prom і MauDau свого балансу не віддають зовсім, а в Rozetka
+ * ручна цифра лежить запасним аеродромом — якщо її API не відповість,
+ * сторінка покаже останнє, що бачила людина, з датою.
+ */
+const MANUAL = ['rozetka', 'prom', 'maudau']
 
 /** POST /api/balances — записати цифру, переписану з кабінету */
 export async function POST(request: NextRequest) {
