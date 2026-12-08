@@ -24,6 +24,7 @@
  */
 
 import { rozetkaGet } from '@/lib/rozetka-api'
+import { syncBalanceLedger, type LedgerSummary } from '@/lib/balance-ledger'
 import type { createServiceClient } from '@/lib/supabase/service'
 
 type Service = ReturnType<typeof createServiceClient>
@@ -62,6 +63,12 @@ export interface MarketplaceBalance {
   label: string
   /** Головна цифра в гривнях; null — цифри немає */
   amount: number | null
+  /** Скільки з неї вільні: баланс мінус утримане під замовлення в дорозі */
+  available: number | null
+  /** Цифра, яку внесли руками, до відрахування списаного відтоді */
+  base: number | null
+  /** Резерв під замовлення: утримане, списане, повернене */
+  ledger: LedgerSummary | null
   /** Звідки цифра: сам майданчик чи людина з кабінету */
   source: 'api' | 'manual' | 'none'
   /** Коли цифру внесли — лише для manual */
@@ -127,6 +134,9 @@ const blank = (platform: BalancePlatform): MarketplaceBalance => ({
   platform,
   label: LABELS[platform],
   amount: null,
+  available: null,
+  base: null,
+  ledger: null,
   source: 'none',
   notedAt: null,
   parts: [],
@@ -233,7 +243,7 @@ export async function rozetkaBalance(): Promise<MarketplaceBalance> {
   return card
 }
 
-/** Майданчики, цифру яких доводиться переписувати з кабінету */
+/** Майданчики, які свого балансу через API не віддають */
 const MANUAL_PLATFORMS: BalancePlatform[] = ['prom', 'maudau']
 
 const MANUAL_NOTE: Record<string, string> = {
@@ -245,28 +255,63 @@ const MANUAL_NOTE: Record<string, string> = {
     + 'для API-користувача; доки його немає, цифру переписують із кабінету.',
 }
 
-/** Усі майданчики разом: Rozetka запитом, решта — тим, що внесли руками */
+/**
+ * Накласти резерв на картку.
+ *
+ * Для цифри з кабінету відлік іде від моменту, коли її внесли: усе, що
+ * майданчик списав після того, з неї віднімається, бо вона цього ще не
+ * бачила. Для живої цифри Rozetka — навпаки: списане в ній уже враховано,
+ * і віднімати його вдруге означало б рахувати ті самі гроші двічі.
+ *
+ * Утримане віднімається завжди: його жоден баланс ще не торкнувся.
+ */
+function applyLedger(card: MarketplaceBalance, ledger: LedgerSummary | undefined): MarketplaceBalance {
+  card.ledger = ledger ?? null
+  if (card.amount == null) return card
+
+  if (card.source === 'manual' && ledger) {
+    card.base = card.amount
+    card.amount = card.amount - ledger.charged
+  }
+  card.available = card.amount - (ledger?.reserved ?? 0)
+  return card
+}
+
+/**
+ * Усі майданчики разом.
+ *
+ * Rozetka відповідає сама; решта — цифрою з кабінету. Якщо Rozetka не
+ * відповіла, а цифру по ній вносили руками, картка показує її: стара
+ * цифра з підписом краща за порожнє місце, коли баланс ось-ось скінчиться.
+ */
 export async function marketplaceBalances(service: Service): Promise<MarketplaceBalance[]> {
-  const [rozetka, { data: noted }] = await Promise.all([
+  const [rozetka, { data: noted }, ledger] = await Promise.all([
     rozetkaBalance(),
     service.from('marketplace_balances').select('platform, amount, noted_at'),
+    syncBalanceLedger(service),
   ])
 
   const byPlatform = new Map((noted ?? []).map(r => [r.platform as string, r]))
 
+  const fromCabinet = (card: MarketplaceBalance) => {
+    const row = byPlatform.get(card.platform)
+    if (!row) return card
+    card.amount = num(row.amount)
+    card.source = 'manual'
+    card.notedAt = row.noted_at as string
+    return card
+  }
+
+  // Rozetka: ручна цифра — запасний аеродром, а не заміна живої
+  if (rozetka.amount == null) fromCabinet(rozetka)
+
   const manual = MANUAL_PLATFORMS.map(p => {
     const card = blank(p)
     card.note = MANUAL_NOTE[p]
-    const row = byPlatform.get(p)
-    if (row) {
-      card.amount = num(row.amount)
-      card.source = 'manual'
-      card.notedAt = row.noted_at as string
-    }
-    return card
+    return fromCabinet(card)
   })
 
-  return [rozetka, ...manual]
+  return [rozetka, ...manual].map(c => applyLedger(c, ledger.get(c.platform)))
 }
 
 /**

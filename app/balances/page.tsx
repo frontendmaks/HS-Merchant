@@ -17,12 +17,20 @@ import ManualBalance from './ManualBalance'
 const money = (n: number) =>
   n.toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₴'
 
+/**
+ * Колір беремо від доступного, а не від балансу: гроші, утримані під
+ * замовлення в дорозі, на рахунку ще лежать, але вони вже чужі.
+ */
 function tone(b: MarketplaceBalance): { border: string; text: string } {
-  if (b.amount == null) return { border: 'border-zinc-800', text: 'text-zinc-400' }
-  if (b.amount <= 0) return { border: 'border-red-900', text: 'text-red-400' }
-  if (b.amount < LOW_BALANCE_UAH) return { border: 'border-amber-900', text: 'text-amber-400' }
+  const value = b.available ?? b.amount
+  if (value == null) return { border: 'border-zinc-800', text: 'text-zinc-400' }
+  if (value <= 0) return { border: 'border-red-900', text: 'text-red-400' }
+  if (value < LOW_BALANCE_UAH) return { border: 'border-amber-900', text: 'text-amber-400' }
   return { border: 'border-emerald-900', text: 'text-emerald-400' }
 }
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' })
 
 export default async function BalancesPage() {
   const role = await getCurrentRole()
@@ -40,9 +48,11 @@ export default async function BalancesPage() {
         <p className="text-zinc-500 text-sm mt-1">
           Скільки грошей лишилось на рахунку кожного маркетплейсу. Станом на {now}.
           Rozetka відповідає сама; Prom і MauDau балансу через API не віддають, тож
-          їхню цифру переписують із кабінету. Коли на Rozetka лишиться менше
-          за {BALANCE_THRESHOLDS[0]} ₴, а потім менше за {BALANCE_THRESHOLDS[1]} ₴,
-          прийде сповіщення в дзвіночок.
+          їхню цифру вносять із кабінету — виправити можна кожну.
+          Комісія замовлення утримується, доки воно в дорозі: доставлене —
+          списується остаточно, скасоване чи повернене — вертається на баланс.
+          Коли доступного лишиться менше за {BALANCE_THRESHOLDS[0]} ₴, а потім
+          менше за {BALANCE_THRESHOLDS[1]} ₴, прийде сповіщення в дзвіночок.
         </p>
       </div>
 
@@ -61,6 +71,37 @@ export default async function BalancesPage() {
                     </div>
                   ) : (
                     <div className="mt-1 text-zinc-500 text-sm">Баланс недоступний</div>
+                  )}
+
+                  {/* Резерв: комісія замовлень, які ще в дорозі. Гроші на
+                      рахунку лежать, але розпоряджатися ними вже не можна. */}
+                  {b.ledger && b.ledger.reserved > 0 && b.available != null && (
+                    <div className="mt-1 text-sm">
+                      <span className="text-zinc-400">Утримано під {b.ledger.reservedOrders} замовл.: </span>
+                      <span className="text-zinc-300 tabular-nums">{money(b.ledger.reserved)}</span>
+                      <span className="text-zinc-400"> — доступно </span>
+                      <span className={`tabular-nums font-medium ${t.text}`}>{money(b.available)}</span>
+                    </div>
+                  )}
+
+                  {/* Що сталося з цифрою, відколи її внесли: списане
+                      відняли самі, бо кабінет цього ще не показував. */}
+                  {b.source === 'manual' && b.base != null && b.ledger && (b.ledger.charged > 0 || b.ledger.released > 0) && (
+                    <div className="mt-1 text-sm text-zinc-400">
+                      Внесено {money(b.base)}
+                      {b.notedAt && ` ${day(b.notedAt)}`}
+                      {b.ledger.charged > 0 && <>; списано {money(b.ledger.charged)} за {b.ledger.chargedOrders} доставлених</>}
+                      {b.ledger.released > 0 && <>; повернулось {money(b.ledger.released)} за {b.ledger.releasedOrders} скасованих</>}
+                    </div>
+                  )}
+
+                  {/* У живої цифри списане вже враховане — тут воно лише
+                      для ока, віднімати його вдруге не можна. */}
+                  {b.source === 'api' && b.ledger && b.ledger.charged > 0 && (
+                    <div className="mt-1 text-xs text-zinc-600">
+                      Списано за доставлені з {day(b.ledger.since)}: {money(b.ledger.charged)}
+                      {' '}({b.ledger.chargedOrders} замовл.) — уже враховано в балансі
+                    </div>
                   )}
 
                   {b.daysToLock != null && (
@@ -94,7 +135,7 @@ export default async function BalancesPage() {
                     </div>
                   )}
 
-                  {b.amount != null && b.amount < LOW_BALANCE_UAH && (
+                  {b.available != null && b.available < LOW_BALANCE_UAH && (
                     <div className="mt-1 text-sm text-zinc-400">
                       Менше за {LOW_BALANCE_UAH} ₴ — варто поповнити.
                     </div>
@@ -108,14 +149,13 @@ export default async function BalancesPage() {
                     </div>
                   )}
 
-                  {b.source !== 'api' && (
-                    <ManualBalance
-                      platform={b.platform}
-                      amount={b.amount}
-                      notedAt={b.notedAt}
-                      readOnly={role === 'viewer'}
-                    />
-                  )}
+                  <ManualBalance
+                    platform={b.platform}
+                    amount={b.base ?? b.amount}
+                    notedAt={b.notedAt}
+                    readOnly={role === 'viewer'}
+                    live={b.source === 'api'}
+                  />
 
                   {b.error && (
                     <p className="mt-2 text-sm text-red-400 max-w-prose">
