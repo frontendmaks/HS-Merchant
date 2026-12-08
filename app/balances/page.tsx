@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic'
 
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -164,15 +165,24 @@ export default async function BalancesPage() {
                   )}
                 </div>
 
-                <a
-                  href={b.cabinetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 px-3 py-2 rounded-lg text-sm bg-zinc-800 text-zinc-300
-                             hover:text-white hover:bg-zinc-700 transition-colors"
-                >
-                  Кабінет ↗
-                </a>
+                <div className="shrink-0 flex items-center gap-2">
+                  <Link
+                    href={`/balances/${b.platform}`}
+                    className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-zinc-300
+                               hover:text-white hover:bg-zinc-700 transition-colors"
+                  >
+                    Журнал
+                  </Link>
+                  <a
+                    href={b.cabinetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-zinc-300
+                               hover:text-white hover:bg-zinc-700 transition-colors"
+                  >
+                    Кабінет ↗
+                  </a>
+                </div>
               </div>
 
               {b.parts.length > 0 && (

@@ -27,13 +27,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Потрібне число' }, { status: 400 })
   }
 
-  const { error } = await createServiceClient().from('marketplace_balances').upsert({
+  const service = createServiceClient()
+  const notedAt = new Date().toISOString()
+  const notedBy = await currentUserId()
+
+  const { error } = await service.from('marketplace_balances').upsert({
     platform,
     amount,
-    noted_at: new Date().toISOString(),
-    noted_by: await currentUserId(),
+    noted_at: notedAt,
+    noted_by: notedBy,
   }, { onConflict: 'platform' })
 
   if (error) return NextResponse.json({ success: false, error: error.message }, { status: 500 })
+
+  /*
+   * Поточна цифра живе в marketplace_balances, а журналу потрібна й
+   * попередня: інакше не видно, коли рахунок поповнили й на скільки.
+   * Якщо запис у журнал не вдасться — баланс усе одно збережено,
+   * і казати про це помилкою було б неправдою.
+   */
+  await service.from('balance_notes').insert({
+    platform, amount, noted_at: notedAt, noted_by: notedBy,
+  })
   return NextResponse.json({ success: true })
 }
