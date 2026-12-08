@@ -5,7 +5,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { Suspense } from 'react'
 import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
-import { IN_PROGRESS_STATUSES, SHIPPING_STATUSES, isInProgress, isShipping } from '@/lib/order-statuses'
+import { OPEN_STAGES, isStage, type Stage } from '@/lib/order-stage'
 import OrdersToolbar from '../OrdersToolbar'
 import MonthTabs from '../MonthTabs'
 import OrderRow from '../OrderRow'
@@ -37,6 +37,28 @@ function monthDateRange(month: string): { from: string; to: string } {
 }
 
 
+/**
+ * Старі посилання й закладки.
+ *
+ * Фільтр колись ходив за статусом майданчика — «other» означало «в процесі»,
+ * «shipping» — «у доставці», решта були слова самих майданчиків. Тепер фільтр
+ * ходить за стадією, але збережене посилання має й далі показувати те, що
+ * показувало: інакше людина відкриє закладку й побачить порожню таблицю.
+ */
+const LEGACY_FILTERS: Record<string, Stage | 'open'> = {
+  other: 'open',
+  shipping: 'shipping',
+  'Нове': 'new',
+  'Доставлено': 'delivered',
+  'Скасовано': 'canceled',
+}
+
+function stageFilterOf(raw: string): Stage | 'open' | '' {
+  if (!raw) return ''
+  if (raw === 'open' || isStage(raw)) return raw as Stage | 'open'
+  return LEGACY_FILTERS[raw] ?? ''
+}
+
 function pct(part: number, total: number) {
   if (!total) return '0%'
   return (part / total * 100).toFixed(1) + '%'
@@ -58,6 +80,7 @@ export default async function MarketplaceOrdersPage({
   const sp = await searchParams
   const platform = sp.platform || ''
   const statusFilter = sp.status || ''
+  const stageFilter = stageFilterOf(statusFilter)
   const search = sp.search || ''
   const page = Math.max(1, Math.min(10000, Number(sp.page) || 1))
   const perPage = 50
@@ -76,13 +99,13 @@ export default async function MarketplaceOrdersPage({
   // Сторінка маркетплейсів — лише їхні замовлення: ручні живуть у «Сайт», і
   // в тутешніх картках вони зсували б і відсотки, і комісію
   const statsQuery = () => supabase.from('orders')
-    .select('platform,status,total,commission')
+    .select('platform,stage,total,commission')
     .in('platform', [...MARKETPLACE_PLATFORMS])
     .gte('order_date', from).lte('order_date', to).order('id')
 
   let query = supabase
     .from('orders')
-    .select('id,external_id,market_number,platform,order_date,customer_name,customer_phone,address,branch,items,total,commission,status,is_paid,ttn,cancel_reason,customer_comment,operator_comment, md_placed:raw->>created_at, rz_placed:raw->>created', { count: 'exact' })
+    .select('id,external_id,market_number,platform,order_date,customer_name,customer_phone,address,branch,items,total,commission,status,stage,is_paid,ttn,np_status,np_status_code,cancel_reason,customer_comment,operator_comment, md_placed:raw->>created_at, rz_placed:raw->>created', { count: 'exact' })
     .in('platform', [...MARKETPLACE_PLATFORMS])
     .gte('order_date', from)
     .lte('order_date', to)
@@ -91,13 +114,9 @@ export default async function MarketplaceOrdersPage({
     .range((page - 1) * perPage, page * perPage - 1)
 
   if (platform) query = query.eq('platform', platform)
-  if (statusFilter === 'other') {
-    query = query.in('status', IN_PROGRESS_STATUSES)
-  } else if (statusFilter === 'shipping') {
-    query = query.in('status', SHIPPING_STATUSES)
-  } else if (statusFilter) {
-    query = query.eq('status', statusFilter)
-  }
+  // Фільтр і картки рахують те саме й тим самим — стадією з бази
+  if (stageFilter === 'open') query = query.in('stage', OPEN_STAGES)
+  else if (stageFilter) query = query.eq('stage', stageFilter)
   if (search) {
     // Comments carry addresses and phone numbers the other fields do not, so
     // they are worth searching too
@@ -121,10 +140,20 @@ export default async function MarketplaceOrdersPage({
   // Stats cards respect the platform filter
   const orders = platform ? allOrders2.filter(o => o.platform === platform) : allOrders2
   const total = orders.length
-  const delivered = orders.filter(o => o.status === 'Доставлено')
-  const canceled = orders.filter(o => o.status === 'Скасовано')
-  const inProgress = orders.filter(o => isInProgress(o.status))
-  const shipping = orders.filter(o => isShipping(o.status))
+  const at = (stage: Stage) => orders.filter(o => o.stage === stage)
+  const delivered = at('delivered')
+  const canceled = at('canceled')
+  const returned = at('returned')
+  const inProgress = orders.filter(o => OPEN_STAGES.includes(o.stage as Stage))
+  const shipping = at('shipping')
+
+  function buildStageHref(stage: Stage | 'open') {
+    const params = new URLSearchParams()
+    params.set('month', selectedMonth)
+    if (platform) params.set('platform', platform)
+    params.set('status', stage)
+    return `?${params.toString()}`
+  }
 
   function buildTabHref(month: string) {
     const params = new URLSearchParams()
@@ -171,10 +200,24 @@ export default async function MarketplaceOrdersPage({
         </div>
         <div className="bg-zinc-900 rounded-xl p-3 border border-zinc-800">
           <div className="text-zinc-400 text-xs font-medium uppercase tracking-wide mb-1">В процесі</div>
-          <div className="text-3xl font-bold text-cyan-400">{inProgress.length}</div>
-          {shipping.length > 0 && (
-            <div className="text-zinc-500 text-sm mt-0.5">+{shipping.length} у доставці</div>
-          )}
+          <Link href={buildStageHref('open')} className="text-3xl font-bold text-cyan-400 hover:text-cyan-300">
+            {inProgress.length}
+          </Link>
+          {/* «У доставці» — окремий стан, а не різновид «в процесі»: там від нас
+              уже нічого не залежить. Цифра веде у свій фільтр, щоб із картки
+              можна було подивитись, що саме в неї входить. */}
+          <div className="text-sm mt-0.5 flex flex-wrap gap-x-2">
+            {shipping.length > 0 && (
+              <Link href={buildStageHref('shipping')} className="text-zinc-500 hover:text-white">
+                +{shipping.length} у доставці
+              </Link>
+            )}
+            {returned.length > 0 && (
+              <Link href={buildStageHref('returned')} className="text-amber-500/80 hover:text-amber-300">
+                {returned.length} повернення
+              </Link>
+            )}
+          </div>
         </div>
       </div>
 
@@ -232,6 +275,8 @@ export default async function MarketplaceOrdersPage({
                     status={order.status}
                     is_paid={order.is_paid}
                     ttn={order.ttn}
+                    np_status={order.np_status}
+                    np_status_code={order.np_status_code}
                     cancel_reason={order.cancel_reason}
                     customer_comment={order.customer_comment}
                     operator_comment={order.operator_comment}

@@ -2,7 +2,9 @@ export const dynamic = 'force-dynamic'
 
 import { redirect } from 'next/navigation'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
-import { marketplaceBalances, LOW_BALANCE_UAH, type MarketplaceBalance } from '@/lib/marketplace-balance'
+import { createServiceClient } from '@/lib/supabase/service'
+import { marketplaceBalances, BALANCE_THRESHOLDS, LOW_BALANCE_UAH, type MarketplaceBalance } from '@/lib/marketplace-balance'
+import ManualBalance from './ManualBalance'
 
 /**
  * Баланси майданчиків.
@@ -26,7 +28,7 @@ export default async function BalancesPage() {
   const role = await getCurrentRole()
   if (!canAccess('balances', role)) redirect('/orders')
 
-  const cards = await marketplaceBalances()
+  const cards = await marketplaceBalances(createServiceClient())
   const now = new Date().toLocaleString('uk-UA', {
     timeZone: 'Europe/Kyiv', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
   })
@@ -36,8 +38,11 @@ export default async function BalancesPage() {
       <div className="mb-6">
         <h1 className="text-xl lg:text-2xl font-semibold text-white">Баланси майданчиків</h1>
         <p className="text-zinc-500 text-sm mt-1">
-          Скільки грошей лишилось на рахунку кожного маркетплейсу. Станом на {now}:
-          цифри беруться щоразу, коли відкриваєш сторінку.
+          Скільки грошей лишилось на рахунку кожного маркетплейсу. Станом на {now}.
+          Rozetka відповідає сама; Prom і MauDau балансу через API не віддають, тож
+          їхню цифру переписують із кабінету. Коли на Rozetka лишиться менше
+          за {BALANCE_THRESHOLDS[0]} ₴, а потім менше за {BALANCE_THRESHOLDS[1]} ₴,
+          прийде сповіщення в дзвіночок.
         </p>
       </div>
 
@@ -71,6 +76,21 @@ export default async function BalancesPage() {
                   )}
 
                   {b.note && <p className="mt-2 text-sm text-zinc-500 max-w-prose">{b.note}</p>}
+
+                  {b.source === 'manual' && b.notedAt && (
+                    <div className="mt-1 text-xs text-zinc-600">
+                      Цифра з кабінету, не жива: майданчик її не віддає.
+                    </div>
+                  )}
+
+                  {b.source !== 'api' && (
+                    <ManualBalance
+                      platform={b.platform}
+                      amount={b.amount}
+                      notedAt={b.notedAt}
+                      readOnly={role === 'viewer'}
+                    />
+                  )}
 
                   {b.error && (
                     <p className="mt-2 text-sm text-red-400 max-w-prose">
