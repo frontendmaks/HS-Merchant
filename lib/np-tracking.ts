@@ -37,7 +37,10 @@ export async function trackOpenWaybills(
     .from('orders')
     .select('id, ttn, customer_phone, np_status_code')
     .not('ttn', 'is', null)
-    .neq('stage', 'canceled')
+    /* Замовлення, яке вже дійшло, скасоване або повернулось, питати нема про
+       що: пошта скаже те саме, а черга стане з сотень закритих накладних, і
+       ті кільканадцять відкритих до неї не доходять. */
+    .not('stage', 'in', '(delivered,canceled,returned)')
     .or(`np_status_code.is.null,np_status_code.not.in.(${NP_FINAL_CODES.join(',')})`)
     .order('np_tracked_at', { ascending: true, nullsFirst: true })
     .limit(limit)
