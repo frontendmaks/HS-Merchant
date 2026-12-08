@@ -69,6 +69,15 @@ async function rz<T>(method: string, path: string, body?: unknown): Promise<T> {
   }
 }
 
+/**
+ * Довільний GET.
+ *
+ * Розділів, з яких нам треба лише прочитати, у Rozetka багато — баланси,
+ * рахунки, звіти. Писати під кожен окрему обгортку означало б переписувати
+ * ту саму авторизацію; читання відрізняється тільки адресою.
+ */
+export const rozetkaGet = <T>(path: string): Promise<T> => rz<T>('GET', path)
+
 export interface RozetkaCreateItemPayload {
   name: string
   name_ua: string
