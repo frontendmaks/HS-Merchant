@@ -69,6 +69,31 @@ export default async function BalancesPage() {
                     </div>
                   )}
 
+                  {/* Сума сама по собі не каже, коли поповняти: 660 ₴ — це
+                      багато чи мало, залежить від того, як швидко списують.
+                      Темп беремо з історії операцій самого майданчика. */}
+                  {b.burn && b.burn.spent > 0 && (
+                    <div className="mt-2 text-sm text-zinc-400">
+                      Списано за {b.burn.days} дн.: {money(b.burn.spent)} —
+                      {' '}у середньому {money(b.burn.perDay)}/день.
+                      {b.burn.daysLeft != null && (
+                        <> За цим темпом вистачить ще приблизно на{' '}
+                          <span className="text-zinc-200">{b.burn.daysLeft} дн.</span>
+                          {b.burn.until && ` (до ${new Date(b.burn.until).toLocaleDateString('uk-UA', {
+                            day: 'numeric', month: 'long', year: 'numeric' })})`}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {b.burn?.last && (
+                    <div className="mt-1 text-xs text-zinc-600">
+                      Остання операція: {b.burn.last.title}, {money(b.burn.last.amount)} —
+                      {' '}{new Date(b.burn.last.date.replace(' ', 'T')).toLocaleDateString('uk-UA', {
+                        day: 'numeric', month: 'long', year: 'numeric' })}
+                    </div>
+                  )}
+
                   {b.amount != null && b.amount < LOW_BALANCE_UAH && (
                     <div className="mt-1 text-sm text-zinc-400">
                       Менше за {LOW_BALANCE_UAH} ₴ — варто поповнити.
