@@ -12,6 +12,7 @@ import {
   canCreateWaybill, canEditItems, isHandedOver, canTogglePaid, requiresPayment,
 } from '@/lib/order-statuses'
 import { statusOptions } from '@/lib/order-status-options'
+import { NP_DELIVERED_CODES, NP_RETURNED_CODES } from '@/lib/order-stage'
 
 
 // Exact names from MauDau API /v1/merchant_public_api/orders/cancellation_reasons
@@ -95,6 +96,9 @@ interface OrderRowProps {
   status: string | null
   is_paid?: boolean | null
   ttn: string | null
+  /** Що про цю накладну каже Нова Пошта — останнє, що ми в неї питали */
+  np_status?: string | null
+  np_status_code?: number | null
   cancel_reason: string | null
   /** What the buyer wrote when ordering — delivery notes, corrected addresses */
   customer_comment: string | null
@@ -311,6 +315,16 @@ export default function OrderRow(props: OrderRowProps & { readOnly?: boolean }) 
   const isTerminal = TERMINAL_STATUSES.has(status)
   // With the courier and carrying a number, the marketplace drives it from here
   const handedOver = isHandedOver(status, ttn)
+  /* Пошта відповідає українською — переписувати її слова нема потреби;
+     колір бере з того, чи це кінець шляху. */
+  const npCode = props.np_status_code ?? null
+  const npLine = props.np_status?.trim()
+    || (handedOver ? 'в доставці' : null)
+  const npTone = npCode != null && NP_DELIVERED_CODES.includes(npCode)
+    ? 'text-emerald-500/80'
+    : npCode != null && NP_RETURNED_CODES.includes(npCode)
+      ? 'text-amber-500/80'
+      : 'text-zinc-600'
   const locked = isTerminal || handedOver
 
   return (
@@ -464,8 +478,11 @@ export default function OrderRow(props: OrderRowProps & { readOnly?: boolean }) 
               placeholder="ТТН"
               readOnly={locked}
             />
-            {handedOver && !ttnLoading && (
-              <div className="text-zinc-600 text-xs mt-0.5">в доставці</div>
+            {/* Слово пошти замість нашого здогаду: «в доставці» писалось і
+                тоді, коли посилку вже отримали — статус майданчика про це
+                не знає, а накладна знає. */}
+            {!ttnLoading && npLine && (
+              <div className={`text-xs mt-0.5 ${npTone}`}>{npLine}</div>
             )}
             {ttnLoading && <div className="text-zinc-500 text-xs mt-0.5">Збереження...</div>}
             {ttnError && <div className="text-red-400 text-xs mt-0.5">{ttnError}</div>}

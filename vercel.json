@@ -95,6 +95,14 @@
     {
       "path": "/api/cron/chats",
       "schedule": "*/2 * * * *"
+    },
+    {
+      "path": "/api/cron/track-ttn?limit=150",
+      "schedule": "35 */2 * * *"
+    },
+    {
+      "path": "/api/cron/balances",
+      "schedule": "15 */3 * * *"
     }
   ],
   "regions": [

@@ -28,6 +28,7 @@ const ICONS: Record<string, string> = {
   request_updated:  '↻',
   request_review:   '⏳',
   order_new:        '🛒',
+  balance_low:      '₴',
 }
 
 function ago(iso: string) {

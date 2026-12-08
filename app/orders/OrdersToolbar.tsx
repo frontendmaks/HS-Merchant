@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect, useTransition } from 'react'
 import { MARKETPLACE_PLATFORMS, marketplaceLabel } from '@/lib/order-source'
+import { STAGES, STAGE_LABEL } from '@/lib/order-stage'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
 import { useOrderUpdatesThrottled } from '@/lib/use-order-updates'
 
@@ -70,13 +71,14 @@ export default function OrdersToolbar() {
     ...MARKETPLACE_PLATFORMS.map(p => ({ value: p, label: marketplaceLabel(p) })),
   ]
 
+  /* Стадія, не статус. Статус — слово майданчика, і воно відстає: Prom
+     лишає «Прийнято» й тоді, коли посилку вже отримали. Стадію рахує база
+     зі статусу, накладної й того, що каже пошта, — і саме її показують
+     картки зверху, тож фільтр і картки нарешті про одне й те саме. */
   const statuses = [
-    { value: '', label: 'Всі статуси' },
-    { value: 'Нове', label: 'Нове' },
-    { value: 'Доставлено', label: 'Доставлено' },
-    { value: 'Скасовано', label: 'Скасовано' },
-    { value: 'other', label: 'В процесі' },
-    { value: 'shipping', label: 'У доставці' },
+    { value: '', label: 'Всі' },
+    { value: 'open', label: 'В процесі' },
+    ...STAGES.map(st => ({ value: st, label: STAGE_LABEL[st] })),
   ]
 
   return (

@@ -9,6 +9,8 @@ import { isTest, heldBack } from '@/lib/env-mode'
  * branch, paid by the recipient in cash, cargo type Parcel.
  */
 
+import { NP_DELIVERED_CODES } from '@/lib/order-stage'
+
 const API = 'https://api.novaposhta.ua/v2.0/json/'
 
 export interface NpSettings {
@@ -352,6 +354,79 @@ async function call<T>(modelName: string, calledMethod: string, methodProperties
   })
   return res.json()
 }
+
+/**
+ * Статус накладної в Новій Пошті.
+ *
+ * Єдине джерело, яке не бреше про те, де посилка. Статуси майданчиків
+ * відстають або не змінюються взагалі, а пошта знає, що відправлення
+ * отримали, — і каже це кодом, який не залежить від мови.
+ *
+ * Читання, не запис: сюди дивляться, щоб порахувати стадію, і нічого
+ * нікому не надсилають.
+ */
+export interface TrackedWaybill {
+  number: string
+  /** Код статусу НП; 3 — «номер не знайдено» */
+  code: number
+  status: string
+  /** Коли отримали — лише для отриманих */
+  deliveredAt: string | null
+}
+
+/** Скільки накладних НП бере за раз */
+const TRACK_BATCH = 100
+
+/**
+ * Телефон віддаємо разом із номером: без нього пошта показує менше
+ * подробиць по чужих накладних, а по наших — ті самі дані, тож гірше не буде.
+ */
+export async function trackWaybills(
+  docs: { number: string; phone?: string | null }[],
+): Promise<TrackedWaybill[]> {
+  if (!hasNpKey() || docs.length === 0) return []
+
+  const out: TrackedWaybill[] = []
+  for (let i = 0; i < docs.length; i += TRACK_BATCH) {
+    const chunk = docs.slice(i, i + TRACK_BATCH)
+    const res = await call<{
+      Number: string
+      StatusCode: string | number
+      Status: string
+      ActualDeliveryDate?: string
+      RecipientDateTime?: string
+    }>('TrackingDocument', 'getStatusDocuments', {
+      Documents: chunk.map(d => ({
+        DocumentNumber: d.number,
+        Phone: (d.phone ?? '').replace(/\D/g, ''),
+      })),
+    })
+    if (!res.success) continue
+
+    for (const d of res.data ?? []) {
+      const code = Number(d.StatusCode)
+      if (!Number.isFinite(code)) continue
+      out.push({
+        number: String(d.Number),
+        code,
+        status: d.Status ?? '',
+        deliveredAt: NP_DELIVERED_CODES.includes(code)
+          ? (d.ActualDeliveryDate || d.RecipientDateTime || null)
+          : null,
+      })
+    }
+  }
+  return out
+}
+
+/* Самі переліки живуть у lib/order-stage.ts — їх читає і сторінка в
+   браузері, а тягнути заради трьох масивів увесь клієнт пошти туди не
+   варто. Тут вони лише під звичними іменами. */
+export {
+  NP_DELIVERED_CODES as DELIVERED_CODES,
+  NP_RETURNED_CODES as RETURNED_CODES,
+  NP_FINAL_CODES as FINAL_CODES,
+} from '@/lib/order-stage'
 
 const today = () => {
   const d = new Date()

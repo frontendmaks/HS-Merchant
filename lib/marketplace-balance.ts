@@ -1,17 +1,26 @@
 /**
  * Баланси майданчиків — скільки грошей лишилось на рахунку кожного.
  *
- * Питання одне: коли поповнювати. Відповідь на нього вміє дати тільки
+ * Питання одне: коли поповнювати. Відповідь на нього сам віддає тільки
  * Rozetka: її єдиний баланс списується щодня (роялті, реклама, логістика),
- * і коли він піде в мінус, магазин блокують — сама Rozetka рахує, скільки
- * днів лишилось. Prom і MauDau балансу через API не віддають узагалі:
- * у Prom API це товари, замовлення й клієнти, у MauDau —
- * `/v1/merchant/...` без жодного фінансового маршруту. Тому їхні картки
- * чесно кажуть, що цифри немає, і ведуть у кабінет, замість показувати
- * вигадане число.
+ * а коли піде в мінус — магазин блокують, і скільки днів лишилось, Rozetka
+ * рахує сама.
+ *
+ * Prom і MauDau балансу не віддають, і це перевірено запитами, а не
+ * здогадом: у Prom API живі лише товари, замовлення, клієнти й
+ * повідомлення — будь-яка адреса з грошима відповідає 404 там, де
+ * /clients/list відповідає 200. MauDau на кожен фінансовий маршрут каже
+ * «Route ... does not exist», поки /orders працює. Тому їхню цифру
+ * переписують із кабінету руками, і картка підписує її датою: стара цифра,
+ * яку видають за свіжу, гірша за її відсутність.
  */
 
 import { rozetkaGet } from '@/lib/rozetka-api'
+import type { createServiceClient } from '@/lib/supabase/service'
+
+type Service = ReturnType<typeof createServiceClient>
+
+export type BalancePlatform = 'rozetka' | 'prom' | 'maudau'
 
 export interface BalancePart {
   label: string
@@ -19,23 +28,34 @@ export interface BalancePart {
 }
 
 export interface MarketplaceBalance {
-  platform: 'rozetka' | 'prom' | 'maudau'
+  platform: BalancePlatform
   label: string
-  /** Головна цифра в гривнях; null — майданчик її не віддає */
+  /** Головна цифра в гривнях; null — цифри немає */
   amount: number | null
+  /** Звідки цифра: сам майданчик чи людина з кабінету */
+  source: 'api' | 'manual' | 'none'
+  /** Коли цифру внесли — лише для manual */
+  notedAt: string | null
   /** З чого вона складається — лише ненульове */
   parts: BalancePart[]
   /** Скільки днів до блокування, якщо майданчик це рахує */
   daysToLock: number | null
-  /** Чому цифри немає */
+  /** Чому цифри немає або звідки вона взялась */
   note: string | null
   /** Помилка запиту — на відміну від note, це поламалось, а не відсутнє */
   error: string | null
   cabinetUrl: string
 }
 
-/** Нижче цієї суми картка світиться — пора поповнювати */
-export const LOW_BALANCE_UAH = 500
+/**
+ * Пороги попередження.
+ *
+ * Перший — щоб устигнути поповнити спокійно, другий — щоб не проґавити.
+ * Про кожен кажемо один раз: друге повідомлення про те саме перестають
+ * читати обидва.
+ */
+export const BALANCE_THRESHOLDS = [1000, 500] as const
+export const LOW_BALANCE_UAH = BALANCE_THRESHOLDS[0]
 
 interface ConsolidatedBalance {
   balance: {
@@ -59,17 +79,33 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0
 }
 
+const CABINETS: Record<BalancePlatform, string> = {
+  rozetka: 'https://seller.rozetka.com.ua/',
+  prom: 'https://my.prom.ua/',
+  maudau: 'https://merchant.maudau.com.ua/',
+}
+
+const LABELS: Record<BalancePlatform, string> = {
+  rozetka: 'Rozetka',
+  prom: 'Prom.ua',
+  maudau: 'MauDau',
+}
+
+const blank = (platform: BalancePlatform): MarketplaceBalance => ({
+  platform,
+  label: LABELS[platform],
+  amount: null,
+  source: 'none',
+  notedAt: null,
+  parts: [],
+  daysToLock: null,
+  note: null,
+  error: null,
+  cabinetUrl: CABINETS[platform],
+})
+
 export async function rozetkaBalance(): Promise<MarketplaceBalance> {
-  const card: MarketplaceBalance = {
-    platform: 'rozetka',
-    label: 'Rozetka',
-    amount: null,
-    parts: [],
-    daysToLock: null,
-    note: null,
-    error: null,
-    cabinetUrl: 'https://seller.rozetka.com.ua/',
-  }
+  const card = blank('rozetka')
 
   try {
     const content = await rozetkaGet<ConsolidatedBalance>('/balance-consolidated/balance')
@@ -77,6 +113,7 @@ export async function rozetkaBalance(): Promise<MarketplaceBalance> {
     if (!b) throw new Error('Rozetka не віддала балансу')
 
     card.amount = num(b.balance_total || b.consolidated)
+    card.source = 'api'
     card.daysToLock = content.count_days_to_lock ?? null
     card.parts = [
       { label: 'Єдиний баланс', amount: num(b.consolidated) },
@@ -94,33 +131,48 @@ export async function rozetkaBalance(): Promise<MarketplaceBalance> {
   return card
 }
 
-/** Картки майданчиків, які балансу не віддають, — без запиту, бо запитувати нічого */
-const WITHOUT_API: MarketplaceBalance[] = [
-  {
-    platform: 'prom',
-    label: 'Prom.ua',
-    amount: null,
-    parts: [],
-    daysToLock: null,
-    note: 'Prom не віддає баланс через API — у ньому лише товари, замовлення й клієнти. '
-      + 'Дивитись і поповнювати доводиться в кабінеті.',
-    error: null,
-    cabinetUrl: 'https://my.prom.ua/',
-  },
-  {
-    platform: 'maudau',
-    label: 'MauDau',
-    amount: null,
-    parts: [],
-    daysToLock: null,
-    note: 'MauDau не віддає баланс через API — у кабінетному API немає жодного фінансового '
-      + 'маршруту. Дивитись доводиться в кабінеті.',
-    error: null,
-    cabinetUrl: 'https://merchant.maudau.com.ua/',
-  },
-]
+/** Майданчики, цифру яких доводиться переписувати з кабінету */
+const MANUAL_PLATFORMS: BalancePlatform[] = ['prom', 'maudau']
 
-/** Усі майданчики разом — Rozetka запитом, решта поясненням */
-export async function marketplaceBalances(): Promise<MarketplaceBalance[]> {
-  return [await rozetkaBalance(), ...WITHOUT_API]
+const MANUAL_NOTE: Record<string, string> = {
+  prom: 'Prom балансу через API не віддає — у ньому лише товари, замовлення, '
+    + 'клієнти й повідомлення. Цифру переписують із кабінету.',
+  maudau: 'MauDau балансу через API не віддає — у кабінетному API немає '
+    + 'жодного фінансового маршруту. Цифру переписують із кабінету.',
+}
+
+/** Усі майданчики разом: Rozetka запитом, решта — тим, що внесли руками */
+export async function marketplaceBalances(service: Service): Promise<MarketplaceBalance[]> {
+  const [rozetka, { data: noted }] = await Promise.all([
+    rozetkaBalance(),
+    service.from('marketplace_balances').select('platform, amount, noted_at'),
+  ])
+
+  const byPlatform = new Map((noted ?? []).map(r => [r.platform as string, r]))
+
+  const manual = MANUAL_PLATFORMS.map(p => {
+    const card = blank(p)
+    card.note = MANUAL_NOTE[p]
+    const row = byPlatform.get(p)
+    if (row) {
+      card.amount = num(row.amount)
+      card.source = 'manual'
+      card.notedAt = row.noted_at as string
+    }
+    return card
+  })
+
+  return [rozetka, ...manual]
+}
+
+/**
+ * Який поріг пробито.
+ *
+ * Найнижчий із пробитих: коли на рахунку 300, казати «менше 1000» —
+ * применшувати.
+ */
+export function crossedThreshold(amount: number | null): number | null {
+  if (amount == null) return null
+  const crossed = BALANCE_THRESHOLDS.filter(t => amount < t)
+  return crossed.length ? Math.min(...crossed) : null
 }
