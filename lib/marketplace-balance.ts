@@ -6,13 +6,21 @@
  * а коли піде в мінус — магазин блокують, і скільки днів лишилось, Rozetka
  * рахує сама.
  *
- * Prom і MauDau балансу не віддають, і це перевірено запитами, а не
- * здогадом: у Prom API живі лише товари, замовлення, клієнти й
- * повідомлення — будь-яка адреса з грошима відповідає 404 там, де
- * /clients/list відповідає 200. MauDau на кожен фінансовий маршрут каже
- * «Route ... does not exist», поки /orders працює. Тому їхню цифру
- * переписують із кабінету руками, і картка підписує її датою: стара цифра,
- * яку видають за свіжу, гірша за її відсутність.
+ * Prom і MauDau перевірені по їхніх власних специфікаціях, не навмання:
+ *
+ *  • Prom — офіційний OpenAPI (prom.ua/cloud-cgi/static/uaprom-static/docs/
+ *    swagger/documentation.json) має рівно 21 маршрут: товари, замовлення,
+ *    групи, клієнти, повідомлення, доставка, способи оплати. Фінансів
+ *    немає жодних — балансу в тому API просто не існує.
+ *
+ *  • MauDau — маршрут балансу існує: кабінет читає
+ *    /v1/merchant/wallet/statistics на тому самому хості. Нашому токену
+ *    публічного API він відповідає «wrong scope», а не «route does not
+ *    exist», тобто бракує лише доступу. Кабінет входить через
+ *    /v1/merchant_employees/login, і це вже інший обліковий запис.
+ *
+ * Тому їхню цифру поки переписують із кабінету руками, і картка підписує
+ * її датою: стара цифра, яку видають за свіжу, гірша за її відсутність.
  */
 
 import { rozetkaGet } from '@/lib/rozetka-api'
@@ -25,6 +33,28 @@ export type BalancePlatform = 'rozetka' | 'prom' | 'maudau'
 export interface BalancePart {
   label: string
   amount: number
+}
+
+/**
+ * Скільки ще протримається баланс.
+ *
+ * Сама сума нічого не каже: 661 ₴ — це багато чи мало, залежить від того,
+ * як швидко їх списують. Rozetka веде історію операцій по єдиному балансу,
+ * і з неї видно темп: роялті списується після продажів, тож темп нерівний,
+ * і прогноз тут — оцінка, а не дата в календарі.
+ */
+export interface BalanceBurn {
+  /** За скільки днів рахували темп */
+  days: number
+  /** Скільки списано за цей час */
+  spent: number
+  perDay: number
+  /** На скільки днів вистачить за цим темпом */
+  daysLeft: number | null
+  /** Дата, до якої вистачить, — рахуємо тут, щоб сторінка лишалась чистою */
+  until: string | null
+  /** Остання операція — дата й сума */
+  last: { date: string; title: string; amount: number } | null
 }
 
 export interface MarketplaceBalance {
@@ -40,6 +70,8 @@ export interface MarketplaceBalance {
   parts: BalancePart[]
   /** Скільки днів до блокування, якщо майданчик це рахує */
   daysToLock: number | null
+  /** Темп витрат — лише там, де майданчик віддає історію операцій */
+  burn: BalanceBurn | null
   /** Чому цифри немає або звідки вона взялась */
   note: string | null
   /** Помилка запиту — на відміну від note, це поламалось, а не відсутнє */
@@ -99,10 +131,64 @@ const blank = (platform: BalancePlatform): MarketplaceBalance => ({
   notedAt: null,
   parts: [],
   daysToLock: null,
+  burn: null,
   note: null,
   error: null,
   cabinetUrl: CABINETS[platform],
 })
+
+interface ConsolidatedOperation {
+  operation_type_title: string
+  /** Списання — від'ємне число */
+  debit: number | string
+  credit: number | string
+  transaction_ts: string
+}
+
+/** За скільки днів назад міряємо темп витрат */
+const BURN_WINDOW_DAYS = 180
+
+/**
+ * Темп витрат з історії операцій єдиного балансу.
+ *
+ * Вікно широке навмисне: роялті списують не щодня, а після продажів, і за
+ * останній місяць списань може не бути жодного. Короткого вікна вистачило
+ * б, щоб показати «вистачить на три роки» рівно перед тим, як прийде
+ * рахунок за квартал.
+ */
+async function consolidatedBurn(amount: number | null): Promise<BalanceBurn | null> {
+  const content = await rozetkaGet<{ consolidatedBalances?: ConsolidatedOperation[] }>(
+    '/balance-consolidated/search?page=1&per_page=100')
+  const ops = content?.consolidatedBalances ?? []
+  if (ops.length === 0) return null
+
+  const since = Date.now() - BURN_WINDOW_DAYS * 86_400_000
+  const inWindow = ops.filter(o => Date.parse(o.transaction_ts.replace(' ', 'T')) >= since)
+
+  // Списання приходять від'ємним debit; беремо модуль, щоб «витрачено» читалось
+  const spent = inWindow.reduce((sum, o) => sum + Math.max(0, -num(o.debit)), 0)
+  const perDay = spent / BURN_WINDOW_DAYS
+  const first = ops[0]
+
+  const daysLeft = perDay > 0 && amount != null && amount > 0
+    ? Math.round(amount / perDay)
+    : null
+
+  return {
+    days: BURN_WINDOW_DAYS,
+    spent,
+    perDay,
+    daysLeft,
+    until: daysLeft != null
+      ? new Date(Date.now() + daysLeft * 86_400_000).toISOString()
+      : null,
+    last: first ? {
+      date: first.transaction_ts,
+      title: first.operation_type_title,
+      amount: num(first.debit) || num(first.credit),
+    } : null,
+  }
+}
 
 export async function rozetkaBalance(): Promise<MarketplaceBalance> {
   const card = blank('rozetka')
@@ -127,7 +213,23 @@ export async function rozetkaBalance(): Promise<MarketplaceBalance> {
     ].filter(p => p.amount !== 0)
   } catch (e) {
     card.error = e instanceof Error ? e.message : String(e)
+    return card
   }
+
+  /*
+   * Аванс і темп витрат — приємне доповнення, а не сама відповідь. Якщо
+   * котрийсь із цих запитів не вдасться, картка має показати баланс, а не
+   * помилку замість нього.
+   */
+  const [prepayment, burn] = await Promise.allSettled([
+    rozetkaGet<number>('/balances/prepayment'),
+    consolidatedBurn(card.amount),
+  ])
+  if (prepayment.status === 'fulfilled' && num(prepayment.value) !== 0) {
+    card.parts.push({ label: 'Аванс', amount: num(prepayment.value) })
+  }
+  if (burn.status === 'fulfilled') card.burn = burn.value
+
   return card
 }
 
@@ -135,10 +237,12 @@ export async function rozetkaBalance(): Promise<MarketplaceBalance> {
 const MANUAL_PLATFORMS: BalancePlatform[] = ['prom', 'maudau']
 
 const MANUAL_NOTE: Record<string, string> = {
-  prom: 'Prom балансу через API не віддає — у ньому лише товари, замовлення, '
-    + 'клієнти й повідомлення. Цифру переписують із кабінету.',
-  maudau: 'MauDau балансу через API не віддає — у кабінетному API немає '
-    + 'жодного фінансового маршруту. Цифру переписують із кабінету.',
+  prom: 'За офіційним OpenAPI Prom фінансових маршрутів не має зовсім: у ньому '
+    + '21 метод — товари, замовлення, групи, клієнти, повідомлення, доставка й '
+    + 'способи оплати. Цифру переписують із кабінету.',
+  maudau: 'Маршрут балансу в MauDau є — кабінет читає /merchant/wallet/statistics, '
+    + 'але нашому токену він відповідає «wrong scope». Потрібен доступ до гаманця '
+    + 'для API-користувача; доки його немає, цифру переписують із кабінету.',
 }
 
 /** Усі майданчики разом: Rozetka запитом, решта — тим, що внесли руками */
