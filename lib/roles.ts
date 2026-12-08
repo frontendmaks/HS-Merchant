@@ -95,6 +95,13 @@ export const PAGE_ROLES = {
   // An analyst opens this to see who is who; acting on a user needs a role
   // that can grant one, which is checked per action rather than per page
   users:     ['super_admin', 'admin', 'manager', 'analyst', 'viewer'],
+  /**
+   * Баланси майданчиків — це гроші, а не робота з замовленнями.
+   *
+   * Дивляться ті, хто за них платить: оператору з цього числа нічого
+   * робити, а порожній рахунок Rozetka зупиняє продажі.
+   */
+  balances: ['super_admin', 'admin', 'manager'],
   /** Токени чужих сервісів — лише ті, хто відповідає за систему */
   integrations: ['super_admin', 'admin'],
   /** Листування з покупцями — хто й так з ними розмовляє */

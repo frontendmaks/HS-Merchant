@@ -30,12 +30,12 @@ interface SubItem {
  * де ти.
  */
 function NavSub({
-  item, role, path, unreadChats, onNavigate,
+  item, role, path, counts, onNavigate,
 }: {
   item: SubItem
   role: string | null | undefined
   path: string
-  unreadChats: number
+  counts: NavCounts | null
   onNavigate: () => void
 }) {
   const kids = (item.children ?? [])
@@ -58,9 +58,11 @@ function NavSub({
         }`}
       >
         <span className="flex-1 min-w-0 truncate">{item.label}</span>
-        {item.href === '/chats' && (
-          <NavBadge count={unreadChats} tone="red" title="Непрочитані повідомлення" />
-        )}
+        <span className="flex items-center gap-1 shrink-0">
+          {badgesFor(item.href, counts).map(b => (
+            <NavBadge key={b.title} count={b.count} tone={b.tone} title={b.title} />
+          ))}
+        </span>
       </Link>
 
       {kids.length > 0 && (
@@ -71,7 +73,7 @@ function NavSub({
               item={kid}
               role={role}
               path={path}
-              unreadChats={unreadChats}
+              counts={counts}
               onNavigate={onNavigate}
             />
           ))}
@@ -97,6 +99,9 @@ const nav = [
   },
   { href: '/syncs',    label: 'Синхронізації',  icon: '↻', roles: PAGE_ROLES.syncs },
   { href: '/health',   label: 'Стан системи',   icon: '♥', roles: PAGE_ROLES.health },
+  // Поруч зі станом системи: і те, і те — про те, чи завтра все працюватиме.
+  // Порожній рахунок Rozetka зупиняє продажі так само надійно, як зламаний крон.
+  { href: '/balances', label: 'Баланси',        icon: '₴', roles: PAGE_ROLES.balances },
   {
     href: '/orders', label: 'Замовлення', icon: '◷', roles: PAGE_ROLES.orders,
     // Сама вкладка показує потік, працюють у під'вкладках: у маркетплейсних і
@@ -160,9 +165,49 @@ interface Profile {
 
 interface NavCounts {
   requests: { new: number; inProgress: number }
-  orders: { new: number; processing: number }
+  /** Замовлення майданчиків — за їхніми ж статусами */
+  marketplace: { new: number; processing: number }
+  /** Черга дня з сайту: ще не на комплектації, і з них — із хибою */
+  site: { queue: number; attention: number }
+  /** Заявки на сети, які лишилось обдзвонити */
+  sets: { todo: number }
   /** Непрочитані повідомлення покупців у всіх чатах */
   chats?: { unread: number }
+}
+
+interface Badge { count: number; tone: 'grey' | 'red'; title: string }
+
+/**
+ * Яке число належить якому пункту.
+ *
+ * Числа стоять біля тієї вкладки, яка з ними працює, а не біля розділу
+ * згори: «99+» на «Замовленнях» рахувало маркетплейсні статуси по всіх
+ * замовленнях гуртом — і ні на що не відповідало.
+ */
+function badgesFor(href: string, c: NavCounts | null): Badge[] {
+  switch (href) {
+    case '/requests':
+      return [
+        { count: c?.requests.new ?? 0,        tone: 'grey', title: 'Не взяті в роботу' },
+        { count: c?.requests.inProgress ?? 0, tone: 'red',  title: 'В роботі' },
+      ]
+    case '/orders/marketplaces':
+      return [
+        { count: c?.marketplace.new ?? 0,        tone: 'grey', title: 'Нові' },
+        { count: c?.marketplace.processing ?? 0, tone: 'red',  title: 'Опрацьовуються' },
+      ]
+    case '/orders/site':
+      return [
+        { count: c?.site.queue ?? 0,     tone: 'grey', title: 'Ще не на комплектації' },
+        { count: c?.site.attention ?? 0, tone: 'red',  title: 'Потребують уваги' },
+      ]
+    case '/orders/site/sets':
+      return [{ count: c?.sets.todo ?? 0, tone: 'grey', title: 'Лишилось обдзвонити' }]
+    case '/chats':
+      return [{ count: c?.chats?.unread ?? 0, tone: 'red', title: 'Непрочитані повідомлення' }]
+    default:
+      return []
+  }
 }
 
 const COUNTS_POLL_MS = 30_000
@@ -419,17 +464,7 @@ export default function Sidebar() {
       <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-1">
         {visibleNav.map(({ href, label, icon, children, collapsible }) => {
           const active = path === href
-          const badges = href === '/requests'
-            ? [
-                { count: counts?.requests.new ?? 0,        tone: 'grey' as const, title: 'Не взяті в роботу' },
-                { count: counts?.requests.inProgress ?? 0, tone: 'red'  as const, title: 'В роботі' },
-              ]
-            : href === '/orders'
-            ? [
-                { count: counts?.orders.new ?? 0,        tone: 'grey' as const, title: 'Нові' },
-                { count: counts?.orders.processing ?? 0, tone: 'red'  as const, title: 'Опрацьовуються' },
-              ]
-            : []
+          const badges = badgesFor(href, counts)
           const subPages = (children ?? [])
             .filter(c => !role || (c.roles as readonly string[]).includes(role))
 
@@ -494,7 +529,7 @@ export default function Sidebar() {
                     item={sub}
                     role={role}
                     path={path}
-                    unreadChats={counts?.chats?.unread ?? 0}
+                    counts={counts}
                     onNavigate={() => setOpen(false)}
                   />
                 ))}

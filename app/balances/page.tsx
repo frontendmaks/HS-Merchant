@@ -1,0 +1,110 @@
+export const dynamic = 'force-dynamic'
+
+import { redirect } from 'next/navigation'
+import { getCurrentRole, canAccess } from '@/lib/getRole'
+import { marketplaceBalances, LOW_BALANCE_UAH, type MarketplaceBalance } from '@/lib/marketplace-balance'
+
+/**
+ * Баланси майданчиків.
+ *
+ * Одне питання: де вже пора поповнювати. Тому головне на картці — сама
+ * сума й скільки днів лишилось до блокування, а розклад по статтях
+ * нижче й дрібним.
+ */
+
+const money = (n: number) =>
+  n.toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₴'
+
+function tone(b: MarketplaceBalance): { border: string; text: string } {
+  if (b.amount == null) return { border: 'border-zinc-800', text: 'text-zinc-400' }
+  if (b.amount <= 0) return { border: 'border-red-900', text: 'text-red-400' }
+  if (b.amount < LOW_BALANCE_UAH) return { border: 'border-amber-900', text: 'text-amber-400' }
+  return { border: 'border-emerald-900', text: 'text-emerald-400' }
+}
+
+export default async function BalancesPage() {
+  const role = await getCurrentRole()
+  if (!canAccess('balances', role)) redirect('/orders')
+
+  const cards = await marketplaceBalances()
+  const now = new Date().toLocaleString('uk-UA', {
+    timeZone: 'Europe/Kyiv', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+  })
+
+  return (
+    <div className="p-4 lg:p-8 max-w-5xl">
+      <div className="mb-6">
+        <h1 className="text-xl lg:text-2xl font-semibold text-white">Баланси майданчиків</h1>
+        <p className="text-zinc-500 text-sm mt-1">
+          Скільки грошей лишилось на рахунку кожного маркетплейсу. Станом на {now}:
+          цифри беруться щоразу, коли відкриваєш сторінку.
+        </p>
+      </div>
+
+      <div className="space-y-3">
+        {cards.map(b => {
+          const t = tone(b)
+          return (
+            <div key={b.platform} className={`rounded-xl border bg-zinc-900 p-5 ${t.border}`}>
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-white font-medium">{b.label}</div>
+
+                  {b.amount != null ? (
+                    <div className={`mt-1 text-2xl font-semibold tabular-nums ${t.text}`}>
+                      {money(b.amount)}
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-zinc-500 text-sm">Баланс недоступний</div>
+                  )}
+
+                  {b.daysToLock != null && (
+                    <div className="mt-1 text-sm text-amber-400">
+                      До блокування магазину {b.daysToLock} дн.
+                    </div>
+                  )}
+
+                  {b.amount != null && b.amount < LOW_BALANCE_UAH && (
+                    <div className="mt-1 text-sm text-zinc-400">
+                      Менше за {LOW_BALANCE_UAH} ₴ — варто поповнити.
+                    </div>
+                  )}
+
+                  {b.note && <p className="mt-2 text-sm text-zinc-500 max-w-prose">{b.note}</p>}
+
+                  {b.error && (
+                    <p className="mt-2 text-sm text-red-400 max-w-prose">
+                      Не вдалося спитати: {b.error}
+                    </p>
+                  )}
+                </div>
+
+                <a
+                  href={b.cabinetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 px-3 py-2 rounded-lg text-sm bg-zinc-800 text-zinc-300
+                             hover:text-white hover:bg-zinc-700 transition-colors"
+                >
+                  Кабінет ↗
+                </a>
+              </div>
+
+              {b.parts.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-zinc-800 grid gap-x-6 gap-y-1
+                                grid-cols-[auto_1fr] sm:grid-cols-[auto_1fr_auto_1fr]">
+                  {b.parts.map(p => (
+                    <div key={p.label} className="contents">
+                      <div className="text-sm text-zinc-500">{p.label}</div>
+                      <div className="text-sm text-zinc-300 tabular-nums">{money(p.amount)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
