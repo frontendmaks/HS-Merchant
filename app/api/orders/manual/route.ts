@@ -13,6 +13,7 @@ import {
   orderTotal, lineTotal, type ManualLine,
 } from '@/lib/manual-orders'
 import { reserveNumber, linkNumber, releaseNumber } from '@/lib/manual-register'
+import { shippingOf } from '@/lib/order-shipping'
 import { withDelivery, isDeliveryLine } from '@/lib/delivery-fee'
 import { pushOrderToBitrix } from '@/lib/bitrix-deal'
 import { bitrixConfigured } from '@/lib/bitrix'
@@ -176,6 +177,15 @@ export async function POST(req: NextRequest) {
       customer_name: name,
       customer_phone: phone,
       address,
+      /*
+       * Телефонне замовлення теж буває на відділення.
+       *
+       * Форма про Нову Пошту не питає — оператор просто пише адресу
+       * відділення. Поки ми цього не читали, таке замовлення ставало в
+       * чергу дня поруч із ящиками, які везе фургон, і губилось серед
+       * них. Тепер воно одразу йде у свою вкладку.
+       */
+      shipping: shippingOf(null, address),
       // Той самий словник, що й у сайтових: замовлення живе в одній воронці
       // Бітрікса, і два слова про один стан нікому не допомагають
       status: 'В обробці',

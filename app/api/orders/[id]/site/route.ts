@@ -21,6 +21,7 @@ import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
 import { resolveAddress } from '@/lib/delivery-zones'
 import { withDelivery, isDeliveryLine } from '@/lib/delivery-fee'
 import { sendOrderSheet, PICKING_STAGE } from '@/lib/bitrix-chat'
+import { shippingOf } from '@/lib/order-shipping'
 import { relocateOrder } from '@/lib/order-relocate'
 import { orderTotal, lineTotal, manualWeight, type ManualLine } from '@/lib/manual-orders'
 import { pushOrderToBitrix } from '@/lib/bitrix-deal'
@@ -116,6 +117,19 @@ export async function PATCH(
   if (address && address !== order.address) {
     patch.address = address
     changes.address = address
+
+    /*
+     * Нова адреса може виявитись відділенням.
+     *
+     * Оператор домовився з клієнтом і переписав адресу на «Відділення
+     * №7» — везти це вже не фургон. Хай замовлення переходить у свою
+     * вкладку одразу, а не чекає, поки те саме вирахує синхронізація.
+     */
+    const kind = shippingOf(order.shipping as string | null, address)
+    if (kind !== order.shipping) {
+      patch.shipping = kind
+      changes.shipping = kind
+    }
 
     // Нова адреса — новий склад: зона вираховується з неї, і лишити старий
     // склад означало б відправити замовлення не туди, куди його тепер везуть
@@ -334,7 +348,7 @@ export async function PATCH(
   return NextResponse.json({
     ok: true,
     changes,
-    dated: changes.delivery_date && order.shipping !== 'np'
+    dated: changes.delivery_date && (patch.shipping ?? order.shipping) !== 'np'
       ? { date: changes.delivery_date } : null,
     crm_error: crm && 'error' in crm ? crm.error : null,
   })
