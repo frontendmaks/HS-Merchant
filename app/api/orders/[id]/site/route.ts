@@ -320,9 +320,18 @@ export async function PATCH(
   await broadcastOrderChange(id, 'items')
   await notifyIntegrations(id, 'order.items_changed', service)
 
+  /*
+   * Замовлення щойно отримало день — скажемо який.
+   *
+   * Доти воно лежало в черзі без дня, яку видно з будь-якої дати. З
+   * датою воно йде в список свого дня — і якщо в оператора на екрані
+   * інший день, з екрана воно просто зникає. Нічого не зламалось, але
+   * виглядає це як втрата: саме з цим прийшла Анна по №36 за 9 грудня.
+   */
   return NextResponse.json({
     ok: true,
     changes,
+    dated: changes.delivery_date ? { date: changes.delivery_date } : null,
     crm_error: crm && 'error' in crm ? crm.error : null,
   })
 }

@@ -119,6 +119,8 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
       let d: {
         error?: string
         moved?: { date?: string; number?: number }
+        /** День, якого доти не було: тепер замовлення в списку цього дня */
+        dated?: { date?: string } | null
         number_note?: string
         crm_error?: string
       } = {}
@@ -152,6 +154,25 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
       if (d.crm_error) {
         setError(`Збережено, але в Бітрікс не пішло: ${d.crm_error}`)
         setSaving(false)
+        return
+      }
+      /*
+       * День з'явився — ведемо оператора за замовленням.
+       *
+       * Без дня замовлення видно з будь-якої дати; з днем воно йде в
+       * список свого дня. Якщо на екрані стоїть інший день, замовлення
+       * з екрана зникає — і виглядає це так, ніби воно загубилось. Тому
+       * кажемо, куди воно стало, і переводимо список туди ж.
+       */
+      if (d.dated?.date) {
+        const q = new URLSearchParams(window.location.search)
+        q.set('date', d.dated.date)
+        q.delete('page')
+        const [y, m, day] = d.dated.date.split('-')
+        alert(`Замовлення стало на ${day}.${m}.${y} — показуємо цей день.`)
+        onClose()
+        router.push(`/orders/site?${q}`)
+        router.refresh()
         return
       }
       router.refresh()
