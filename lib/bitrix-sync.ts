@@ -25,6 +25,7 @@ import { logOrderEvent } from '@/lib/order-events'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { moveNumber, noteNumberInSheet } from '@/lib/manual-register'
 import { splitPersona } from '@/lib/phone'
+import { shippingOf } from '@/lib/order-shipping'
 
 type Service = ReturnType<typeof createServiceClient>
 
@@ -412,7 +413,19 @@ async function syncSiteOrdersUnlocked(
            * Мерчант — вони просто не мали дати.
            */
           delivery_date: day.date,
-          shipping: SHIPPING_KIND[(deal.UF_SHIPPING ?? '').trim()] ?? null,
+          /*
+           * Спосіб доставки — поле угоди, а де його немає — адреса.
+           *
+           * Поле заповнює сайт, і для сайтових замовлень цього досить.
+           * Але угоду заводять і руками, і тоді воно лишається порожнім:
+           * замовлення Скорецької Яни на відділення в Овручі через це
+           * стояло в черзі 9 грудня поруч із ящиками кур'єра. Адреса в
+           * таких замовленнях каже все сама — див. `lib/order-shipping`.
+           */
+          shipping: shippingOf(
+            SHIPPING_KIND[(deal.UF_SHIPPING ?? '').trim()] ?? null,
+            deal.UF_CRM_1606294264905 ?? null,
+          ),
           delivery_slot:
             slotLabelFor(periods, shopHours, warehouse, deal.UF_CRM_1606047143435)
             ?? await slotLabel(deal.UF_CRM_1606047143435),
