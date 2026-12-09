@@ -189,6 +189,32 @@ export async function sendOrderSheet(
 
       if (claimed?.length) {
         box = reserved.number
+
+        /*
+         * Номер одразу в угоду.
+         *
+         * Поле номера ящика спільне з 1С: коли замовлення стає на
+         * комплектацію, число туди ставить і вона. Доки ми своє число
+         * тримали лише в себе, воно для 1С не існувало — і за кілька
+         * секунд вона вписувала в порожнє поле власне. Так 9 грудня
+         * замовлення Меклич Уляни взяло і 64, і 65: на бланку в чаті
+         * стояло 64, в угоді з'явилось 65, а 64 лишилось у журналі за
+         * ящиком, якого немає.
+         *
+         * Тепер число стає в угоді тієї ж миті, що й у журналі, — і 1С
+         * бачить, що ящик уже названо.
+         */
+        if (order.bitrix_deal_id) {
+          try {
+            const { updateDealChecked } = await import('@/lib/bitrix-deal')
+            await updateDealChecked(Number(order.bitrix_deal_id), {
+              [BOX_NUMBER_FIELD]: String(reserved.number),
+            })
+          } catch (e) {
+            // Бланк важливіший за запис у поле: про розбіжність скаже огляд
+            console.error('box number to deal failed:', e instanceof Error ? e.message : e)
+          }
+        }
       } else {
         await releaseNumber(service, {
           number: reserved.number, date, reason: 'номер уже був проставлений',
