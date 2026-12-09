@@ -88,7 +88,7 @@ export async function PATCH(
 
   const service = createServiceClient()
   const { data: order } = await service
-    .from('orders').select('id, platform, address, warehouse, delivery_zone, delivery_date, delivery_slot, bitrix_deal_id, manual_number, number_source, customer_name, status, chat_sent_at')
+    .from('orders').select('id, platform, address, warehouse, delivery_zone, delivery_date, delivery_slot, bitrix_deal_id, manual_number, number_source, customer_name, status, chat_sent_at, shipping')
     .eq('id', id).single()
 
   if (!order) return NextResponse.json({ error: 'Замовлення не знайдено' }, { status: 404 })
@@ -327,11 +327,15 @@ export async function PATCH(
    * датою воно йде в список свого дня — і якщо в оператора на екрані
    * інший день, з екрана воно просто зникає. Нічого не зламалось, але
    * виглядає це як втрата: саме з цим прийшла Анна по №36 за 9 грудня.
+   *
+   * Нову Пошту це не стосується: вона лишається у своїй вкладці з
+   * датою й без, тож тягнути оператора в інший день нема за чим.
    */
   return NextResponse.json({
     ok: true,
     changes,
-    dated: changes.delivery_date ? { date: changes.delivery_date } : null,
+    dated: changes.delivery_date && order.shipping !== 'np'
+      ? { date: changes.delivery_date } : null,
     crm_error: crm && 'error' in crm ? crm.error : null,
   })
 }
