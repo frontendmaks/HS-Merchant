@@ -459,7 +459,7 @@ async function syncSiteOrdersUnlocked(
         const fingerprint = createHash('sha256').update(JSON.stringify({ fields: stableFields, rows, knownRows })).digest('hex')
         let { data: existing } = await service
           .from('orders')
-          .select('id, platform, status, address, delivery_date, manual_number, number_source, customer_phone, auto_problem, updated_at, sync_hash')
+          .select('id, platform, status, address, delivery_date, manual_number, number_source, customer_phone, auto_problem, chat_sent_at, updated_at, sync_hash')
           .eq('bitrix_deal_id', Number(deal.ID)).maybeSingle()
 
         /*
@@ -485,7 +485,7 @@ async function syncSiteOrdersUnlocked(
         if (!existing && ourKey) {
           const { data: ours } = await service
             .from('orders')
-            .select('id, platform, status, address, delivery_date, manual_number, number_source, customer_phone, auto_problem, updated_at, sync_hash')
+            .select('id, platform, status, address, delivery_date, manual_number, number_source, customer_phone, auto_problem, chat_sent_at, updated_at, sync_hash')
             .eq('external_id', ourKey).maybeSingle()
 
           const owner = ownerOfDeal(existing, ours)
@@ -571,6 +571,41 @@ async function syncSiteOrdersUnlocked(
                 return base
               })()
 
+          /*
+           * Номер ящика з угоди не стирає наш і не міняє вже названий.
+           *
+           * Поле номера спільне: його заповнює і 1С, і ми. Прохід клав
+           * звідти число як є — тож порожнє поле обнуляло номер, який
+           * ми щойно видали, а чуже число мовчки ставало на місце
+           * нашого. 9 грудня замовлення Меклич Уляни через це мало два
+           * номери одночасно: 64 на бланку, що вже лежав у чаті складу,
+           * і 65 в угоді та в списку.
+           *
+           * Правило просте й іде від складу: число, яке вже пішло на
+           * бланку, — справжнє, бо саме його пишуть на ящику. Доки
+           * бланка не було, число з угоди головніше: там його ставить
+           * 1С, і ящик збиратимуть за ним. Свій номер при цьому
+           * повертаємо в обіг, а не лишаємо висіти за ящиком, якого не
+           * буде.
+           */
+          const dealBox = fields.manual_number as number | null
+          const ourBox = existing.manual_number as number | null
+          let boxToDeal: number | null = null
+
+          if (!ours && patch && ourBox != null && dealBox !== ourBox) {
+            if (dealBox == null || existing.chat_sent_at) {
+              delete (patch as { manual_number?: number | null }).manual_number
+              boxToDeal = ourBox
+            } else if (existing.delivery_date) {
+              const { releaseNumber } = await import('@/lib/manual-register')
+              await releaseNumber(service, {
+                number: ourBox,
+                date: existing.delivery_date as string,
+                reason: `в угоді стоїть №${dealBox}`,
+              }).catch(() => false)
+            }
+          }
+
           if (patch) {
             const { data: applied, error } = await service.from('orders').update(patch)
               .eq('id', existing.id).eq('updated_at', existing.updated_at).select('id')
@@ -579,6 +614,17 @@ async function syncSiteOrdersUnlocked(
           }
 
           if (staleStage) result.keptStatus = (result.keptStatus ?? 0) + 1
+
+          /* Наше число лишилось за замовленням — хай і в угоді буде воно */
+          if (boxToDeal != null) {
+            try {
+              await updateDealChecked(Number(deal.ID), {
+                UF_CRM_1607510002583: String(boxToDeal),
+              })
+            } catch (e) {
+              console.error('box number to deal failed:', e instanceof Error ? e.message : e)
+            }
+          }
 
           if (!ours && knownRows) {
             await saveRows(service, existing.id as string, rows, Number(deal.ID))
@@ -633,7 +679,8 @@ async function syncSiteOrdersUnlocked(
            * спокійно отримувало те саме число. Запис робимо лише на
            * вільний рядок: чужий не перебиваємо.
            */
-          if (fields.manual_number != null && fields.delivery_date) {
+          /* Відхилене число в журнал не пишемо: за замовленням лишилось наше */
+          if (boxToDeal == null && fields.manual_number != null && fields.delivery_date) {
             await noteExternalNumber(service, {
               date: fields.delivery_date,
               number: Number(fields.manual_number),
