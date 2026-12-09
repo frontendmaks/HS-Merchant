@@ -91,22 +91,30 @@ const DONE = 'Виконано'
  *   й раніше руками, якщо замовлення вже доїхало.
  */
 /**
- * Замовлення чекає на дату — і доти належить лише своїй черзі.
+ * Нова Пошта живе лише у своїй вкладці.
  *
- * Інакше воно стояло б і в «Нових» сьогоднішнього дня, хоч до сьогодні
- * стосунку не має: везти його будемо тоді, коли оператор домовиться.
+ * Посилка не належить дню так, як належить ящик у фургоні: її не везуть
+ * за адресою о третій, її віддають на відділення, і день у ній — це
+ * радше домовленість, яку ще двічі посунуть. Поки такі замовлення
+ * розходились по чергах дня, вони й губились: сьогодні в «Нових»,
+ * завтра ніде, а після першої ж правки — у дні, якого оператор на
+ * екрані не тримав.
+ *
+ * Тож хоч із датою, хоч без — поки замовлення відкрите, воно стоїть в
+ * одному місці, де його видно з будь-якого дня й звідки його можна
+ * переносити.
  */
-const awaitingDate = (o: Row) => o.shipping === 'np' && !o.delivery_date
+const isNp = (o: Row) => o.shipping === 'np'
 
 const FUNNEL: { key: string; label: string; match: (o: Row) => boolean }[] = [
   {
     key: 'new', label: 'Нові',
-    match: o => o.status === PROCESSING && !o.auto_done_at && !awaitingDate(o),
+    match: o => o.status === PROCESSING && !o.auto_done_at && !isNp(o),
   },
   {
     key: 'checked', label: 'Перевірено',
     match: o => o.status === PROCESSING && !!o.auto_done_at && !o.auto_problem
-      && o.manual_number != null && !awaitingDate(o),
+      && o.manual_number != null && !isNp(o),
   },
   {
     /**
@@ -117,40 +125,29 @@ const FUNNEL: { key: string; label: string; match: (o: Row) => boolean }[] = [
      * замовлення, яке поїхало.
      */
     key: 'problem', label: 'Потребує уваги',
-    match: o => !!o.auto_problem && !awaitingDate(o)
+    match: o => !!o.auto_problem && !isNp(o)
       && (o.status === PROCESSING || o.status === PREORDER),
   },
   {
     key: 'preorder', label: 'Передзамовлення',
-    match: o => o.status === PREORDER && !awaitingDate(o),
+    match: o => o.status === PREORDER && !isNp(o),
   },
   {
-    /*
-     * Тут дати не питаємо.
-     *
-     * Решта стадій відсіює замовлення без дня: вони ще чекають, поки з
-     * клієнтом домовляться, і в черзі дня їм робити нічого. Але щойно
-     * замовлення поставили на комплектацію — його вже збирають, і
-     * сховати його за те, що дня в нього немає, означає сховати роботу,
-     * яка триває. Саме так зникло №36 за 9 грудня: оператор перевів
-     * новопоштівське на комплектацію, і воно не знайшлось ні в
-     * «Комплектується», ні деінде, крім пошуку.
-     */
     key: 'picking', label: 'Комплектується',
-    match: o => o.status === PICKING || o.status === PACKED,
+    match: o => (o.status === PICKING || o.status === PACKED) && !isNp(o),
   },
   {
     /**
-     * Нова Пошта — окрема черга, бо в неї немає дня.
+     * Уся Нова Пошта, поки вона відкрита.
      *
-     * Такі замовлення приходять із сайту без дати доставки: її ще нема з
-     * ким домовляти. У списку по днях вони не належали жодному дню — і
-     * були невидимі, хоч у базі лежали. Оператор проставляє дату тут, і
-     * замовлення йде у звичайну чергу свого дня.
+     * Раніше тут стояли тільки ті, кому ще не проставили день: щойно
+     * день з'являвся, замовлення йшло в чергу того дня — і зникало з
+     * очей, бо на екрані стояв інший. Тепер черга тримає їх усі, з
+     * датою й без: день у ній видно в рядку, і перенести його можна не
+     * шукаючи замовлення по днях.
      */
     key: 'np', label: 'Нова Пошта',
-    match: o => o.shipping === 'np' && !o.delivery_date
-      && o.status !== CANCELED && o.status !== DONE,
+    match: o => isNp(o) && o.status !== CANCELED && o.status !== DONE,
   },
   { key: 'done', label: 'Виконані', match: o => o.status === DONE },
   { key: 'canceled', label: 'Скасовано', match: o => o.status === CANCELED },
@@ -228,7 +225,7 @@ export default async function SiteOrdersPage({
    * фільтра коштувало семи подорожей до бази поспіль — і саме це було
    * видно як затримку.
    */
-  const [lastSync, queuedRes, nowCheckingRes, zonesRes, dated, undated, undatedOpen] =
+  const [lastSync, queuedRes, nowCheckingRes, zonesRes, dated, undated, dayless] =
     await Promise.all([
     lastCronRun(supabase, 'bitrix-sync'),
 
@@ -304,7 +301,8 @@ export default async function SiteOrdersPage({
      */
     supabase.from('orders').select(COLUMNS)
       .in('platform', [...SITE_PLATFORMS])
-      .is('delivery_date', null)
+      /* Без дня — або Нова Пошта: і ті, і ті не належать дню на екрані */
+      .or('delivery_date.is.null,shipping.eq.np')
       .gte('order_date', npHorizon)
       .not('status', 'in', '("Виконано","Скасовано","Повернено","Не вдалося")')
       .order('order_date', { ascending: false })
@@ -325,7 +323,7 @@ export default async function SiteOrdersPage({
    * ніхто не погоджував.
    */
   const inScope = [...dated, ...undated,
-    ...undatedOpen.filter(o => !seenIds.has(o.id))].filter(o => !heldAsSet(o))
+    ...dayless.filter(o => !seenIds.has(o.id))].filter(o => !heldAsSet(o))
 
   /*
    * Зріз дня: склад, період, джерело, пошук.

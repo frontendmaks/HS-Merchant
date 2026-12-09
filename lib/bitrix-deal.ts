@@ -49,6 +49,8 @@ export const FIELD = {
 const PAYMENT_CASH = 173
 /** «Доставка» — на відміну від самовивозу й Нової Пошти */
 const SHIPPING_DELIVERY = 176
+/** «Нова Пошта» — те саме поле угоди, інше значення */
+const SHIPPING_NP = 425
 
 interface OrderRow {
   id: string
@@ -63,6 +65,8 @@ interface OrderRow {
   total: number | null
   operator_comment: string | null
   bitrix_deal_id: number | null
+  /** courier | np — чим везуть; у Бітріксі це UF_SHIPPING */
+  shipping: string | null
 }
 
 interface ItemRow {
@@ -276,7 +280,7 @@ export async function pushOrderToBitrix(
   try {
     const { data: order } = await service
       .from('orders')
-      .select('id, external_id, manual_number, customer_name, customer_phone, address, warehouse, delivery_date, delivery_slot, total, operator_comment, bitrix_deal_id')
+      .select('id, external_id, manual_number, customer_name, customer_phone, address, warehouse, delivery_date, delivery_slot, total, operator_comment, bitrix_deal_id, shipping')
       .eq('id', orderId).single<OrderRow>()
 
     if (!order) return { error: 'Замовлення не знайдено' }
@@ -382,7 +386,19 @@ export async function pushOrderToBitrix(
       [FIELD.deliverySlot]: await slotId(order.delivery_slot),
       [FIELD.address]: order.address ?? '',
       [FIELD.paymentType]: PAYMENT_CASH,
-      [FIELD.shipping]: SHIPPING_DELIVERY,
+      /*
+       * Спосіб доставки лишаємо той, що в замовленні.
+       *
+       * Тут стояла сама «Доставка» — бо писалось це для телефонних
+       * замовлень, які возить кур'єр. Але та сама правка зберігає й
+       * замовлення з сайту, і новопоштівському вона мовчки міняла
+       * спосіб на кур'єрський. Наступний прохід синхронізації приносив
+       * це назад у Мерчант — і замовлення переставало бути
+       * новопоштівським: воно зникало з вкладки «Нова Пошта», хоч
+       * посилку все одно віддавали на відділення. Саме це сталося з
+       * №36 за 9 грудня.
+       */
+      [FIELD.shipping]: order.shipping === 'np' ? SHIPPING_NP : SHIPPING_DELIVERY,
       [FIELD.deliveryCost]: String(delivery),
       [FIELD.orderKey]: order.external_id ?? '',
     }
