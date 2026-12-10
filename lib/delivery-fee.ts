@@ -18,8 +18,27 @@ export const FREE_DELIVERY_FROM = 1000
 /** Той самий товар у каталозі Бітрікса, яким доставку проводить сайт */
 export const BITRIX_DELIVERY_PRODUCT_ID = 20030
 
+/**
+ * Швидка доставка (Glovo / Uklon) — виняток із правила вище.
+ *
+ * Клієнт обрав її на сайті й заплатив ціну, яку бачив на оформленні, — вона
+ * не залежить ні від порогу, ні від наших п'ятдесяти гривень. Сайт кладе її
+ * в угоду тим самим товаром доставки, лише з назвою «Швидка доставка», і за
+ * назвою ми її впізнаємо: такий рядок не перераховуємо й не прибираємо, а
+ * звичайну доставку поруч не дописуємо.
+ */
+export const FAST_DELIVERY_TITLE = 'Швидка доставка'
+
+export const isFastDeliveryLine = (l: { title: string }) =>
+  l.title.trim().startsWith(FAST_DELIVERY_TITLE)
+
+/** Рядок доставки — звичайної чи швидкої */
 export const isDeliveryLine = (l: { title: string }) =>
-  l.title.trim() === DELIVERY_TITLE
+  l.title.trim() === DELIVERY_TITLE || isFastDeliveryLine(l)
+
+/** Чи є в переліку позицій (рядки «назва, к-сть x ціна») швидка доставка */
+export const hasFastDelivery = (items: string | null | undefined) =>
+  !!items && items.split('\n').some(l => isFastDeliveryLine({ title: l }))
 
 /**
  * Чиєї доставки стосується це правило.
@@ -53,6 +72,9 @@ export const deliveryFeeFor = (lines: ManualLine[]): number =>
  */
 export function withDelivery(lines: ManualLine[]): ManualLine[] {
   const goods = lines.filter(l => !isDeliveryLine(l))
+  // Швидку доставку клієнт уже оплатив за своєю ціною — лишаємо як є
+  const fast = lines.find(isFastDeliveryLine)
+  if (fast) return [...goods, fast]
   const fee = deliveryFeeFor(goods)
   if (!fee) return goods
 

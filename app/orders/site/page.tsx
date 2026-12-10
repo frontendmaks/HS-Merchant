@@ -18,6 +18,7 @@ import MergePreorders from './MergePreorders'
 import DeleteButton from './DeleteButton'
 import OperatorNote from '../OperatorNote'
 import { heldAsSet, NOT_HELD_SET_FILTER } from '@/lib/order-sets'
+import { hasFastDelivery } from '@/lib/delivery-fee'
 
 /**
  * Замовлення з сайту й телефону.
@@ -48,6 +49,8 @@ interface Row {
   auto_done_at: string | null; auto_problem: string | null; chat_sent_at: string | null; chat_error: string | null
   bitrix_deal_id: number | null; bitrix_error: string | null
   customer_comment: string | null
+  /** Позиції рядками — з них видно швидку доставку */
+  items: string | null
   /** Нотатка оператора — та сама, що в маркетплейсних замовленнях */
   operator_comment: string | null
   /** courier — наш кур'єр, np — Нова Пошта */
@@ -106,15 +109,24 @@ const DONE = 'Виконано'
  */
 const isNp = (o: Row) => o.shipping === 'np'
 
+/**
+ * Швидка доставка (Glovo / Uklon) — теж своя вкладка, як Нова Пошта.
+ *
+ * Її везе не наш кур'єр і не за слотом дня: оператор передає замовлення
+ * службі, а клієнт заплатив за це окремо. У звичайних чергах вона б
+ * загубилась серед ящиків для фургона.
+ */
+const isFast = (o: Row) => hasFastDelivery(o.items)
+
 const FUNNEL: { key: string; label: string; match: (o: Row) => boolean }[] = [
   {
     key: 'new', label: 'Нові',
-    match: o => o.status === PROCESSING && !o.auto_done_at && !isNp(o),
+    match: o => o.status === PROCESSING && !o.auto_done_at && !isNp(o) && !isFast(o),
   },
   {
     key: 'checked', label: 'Перевірено',
     match: o => o.status === PROCESSING && !!o.auto_done_at && !o.auto_problem
-      && o.manual_number != null && !isNp(o),
+      && o.manual_number != null && !isNp(o) && !isFast(o),
   },
   {
     /**
@@ -125,16 +137,16 @@ const FUNNEL: { key: string; label: string; match: (o: Row) => boolean }[] = [
      * замовлення, яке поїхало.
      */
     key: 'problem', label: 'Потребує уваги',
-    match: o => !!o.auto_problem && !isNp(o)
+    match: o => !!o.auto_problem && !isNp(o) && !isFast(o)
       && (o.status === PROCESSING || o.status === PREORDER),
   },
   {
     key: 'preorder', label: 'Передзамовлення',
-    match: o => o.status === PREORDER && !isNp(o),
+    match: o => o.status === PREORDER && !isNp(o) && !isFast(o),
   },
   {
     key: 'picking', label: 'Комплектується',
-    match: o => (o.status === PICKING || o.status === PACKED) && !isNp(o),
+    match: o => (o.status === PICKING || o.status === PACKED) && !isNp(o) && !isFast(o),
   },
   {
     /**
@@ -148,6 +160,10 @@ const FUNNEL: { key: string; label: string; match: (o: Row) => boolean }[] = [
      */
     key: 'np', label: 'Нова Пошта',
     match: o => isNp(o) && o.status !== CANCELED && o.status !== DONE,
+  },
+  {
+    key: 'fast', label: 'Швидка доставка',
+    match: o => isFast(o) && !isNp(o) && o.status !== CANCELED && o.status !== DONE,
   },
   { key: 'done', label: 'Виконані', match: o => o.status === DONE },
   { key: 'canceled', label: 'Скасовано', match: o => o.status === CANCELED },
@@ -211,7 +227,7 @@ export default async function SiteOrdersPage({
 
   const supabase = createServiceClient()
 
-  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, customer_comment, operator_comment, shipping, deal_title, call_status, review:order_reviews(rating, comment)'
+  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, customer_comment, operator_comment, shipping, deal_title, items, call_status, review:order_reviews(rating, comment)'
 
   const pager = <T,>(q: unknown) => q as unknown as {
     range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
@@ -553,6 +569,11 @@ export default async function SiteOrdersPage({
                     <span className="ml-2 text-xs font-normal text-zinc-500">
                       {platformLabel(o.platform)}
                     </span>
+                    {hasFastDelivery(o.items) && (
+                      /* Glovo / Uklon: клієнт заплатив за швидку доставку окремо */
+                      <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded
+                                       bg-amber-950 text-amber-300 align-middle">⚡ Швидка</span>
+                    )}
                     {o.shipping === 'np' && (
                       /* Посилку пакують інакше, ніж ящик у фургон — це
                          має бути видно з першого погляду, а не з адреси */
@@ -778,6 +799,10 @@ export default async function SiteOrdersPage({
                                      bg-zinc-800 text-zinc-300">
                       {platformLabel(o.platform)}
                     </span>
+                    {hasFastDelivery(o.items) && (
+                      <span className="block mt-1 w-fit px-1.5 py-0.5 rounded text-[10px] font-semibold
+                                       bg-amber-950 text-amber-300">⚡ Швидка доставка</span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-zinc-300 whitespace-nowrap text-xs">
                     {shortDate(o.delivery_date)}
