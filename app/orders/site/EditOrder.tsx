@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Overlay, { ProductPicker, field, money, type Line } from '@/components/OrderLinesPicker'
-import { deliveryFeeFor, DELIVERY_TITLE } from '@/lib/delivery-fee'
+import { deliveryFeeFor, isDeliveryLine, isFastDeliveryLine } from '@/lib/delivery-fee'
 import { SLOTS } from '@/lib/delivery-slots'
 import { useViewingOrder, useOrderViewers, type Viewer } from '@/lib/use-order-presence'
 
@@ -59,7 +59,7 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
         ordered_pieces: number | null; order_unit: 'кг' | 'шт' | null
         product_id: string | null; bitrix_product_id: number | null
       }
-      setHadDelivery((d.items as Item[]).some(i => i.title === DELIVERY_TITLE))
+      setHadDelivery((d.items as Item[]).some(i => isDeliveryLine(i)))
       setLines((d.items as Item[]).map(i => ({
         key: i.id,
         product_id: i.product_id,
@@ -78,7 +78,9 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
 
   // Доставка перераховується на льоту: оператор міняє склад замовлення й має
   // бачити, що саме скаже клієнту
-  const goods = lines.filter(l => l.title !== DELIVERY_TITLE)
+  const goods = lines.filter(l => !isDeliveryLine(l))
+  /* Швидку доставку клієнт обрав і оплатив на сайті — її ціна не рахується за порогом */
+  const fast = lines.find(isFastDeliveryLine)
   const goodsSum = goods.reduce((s, l) => s + l.qty * l.price_per_unit, 0)
 
   /*
@@ -89,8 +91,10 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
    * домовились окремо. Тоді рядок має лишитись прибраним: інакше він
    * зникає з екрана й повертається після збереження.
    */
-  const dropped = hadDelivery && !lines.some(l => l.title === DELIVERY_TITLE)
-  const delivery = dropped || !goods.length ? 0 : deliveryFeeFor(goods)
+  const dropped = hadDelivery && !lines.some(isDeliveryLine)
+  const delivery = fast
+    ? fast.qty * fast.price_per_unit
+    : dropped || !goods.length ? 0 : deliveryFeeFor(goods)
   const total = goodsSum + delivery
 
   async function save() {
@@ -103,7 +107,7 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
         body: JSON.stringify({
           address, warehouse: warehouse || null,
           delivery_date: date || null, delivery_slot: slot || null,
-          lines: goods.map(({ key, ...l }) => l),   // eslint-disable-line @typescript-eslint/no-unused-vars
+          lines: (fast ? [...goods, fast] : goods).map(({ key, ...l }) => l),   // eslint-disable-line @typescript-eslint/no-unused-vars
           delivery_fee: !dropped,
         }),
       })
@@ -259,7 +263,11 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
         <div className="text-zinc-400 text-sm">
           Сума: <span className="text-white font-semibold">{money(total)}</span>
           {delivery > 0 && (
-            <span className="text-zinc-500"> (товари {money(goodsSum)} + доставка {money(delivery)})</span>
+            <span className="text-zinc-500">
+              {' '}(товари {money(goodsSum)} + {fast
+                ? <span className="text-amber-400 font-medium">швидка доставка {money(delivery)}</span>
+                : <>доставка {money(delivery)}</>})
+            </span>
           )}
           {goods.length > 0 && delivery === 0 && (
             <span className="text-emerald-500">

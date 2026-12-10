@@ -5,6 +5,7 @@ import {
 } from '@/lib/order-statuses'
 import {
   deliveryFeeFor, DELIVERY_TITLE, DELIVERY_FEE, FREE_DELIVERY_FROM,
+  FAST_DELIVERY_TITLE, withDelivery, isDeliveryLine, hasFastDelivery,
 } from '@/lib/delivery-fee'
 import { holdSheetForNumber } from '@/lib/bitrix-chat'
 
@@ -98,6 +99,35 @@ describe('доставка рахується з суми товарів', () =>
     const goods = [line(FREE_DELIVERY_FROM - 1)]
     const withFee = [...goods, { ...line(99), title: DELIVERY_TITLE }]
     expect(deliveryFeeFor(withFee)).toBe(deliveryFeeFor(goods))
+  })
+})
+
+describe('швидка доставка — виняток із порогу', () => {
+  const line = (price: number, title = 'Шашлик') => ({
+    product_id: null, title, unit: 'шт', unit_weight: 0, price_per_unit: price, qty: 1,
+  })
+
+  it('лишається за своєю ціною й над порогом', () => {
+    /* BX-204655: 1035 ₴ товарів + 150 ₴ швидкої — Мерчант писав «доставка безкоштовна» */
+    const out = withDelivery([line(1035), line(150, FAST_DELIVERY_TITLE)])
+    expect(out).toHaveLength(2)
+    expect(out[1]).toMatchObject({ title: FAST_DELIVERY_TITLE, price_per_unit: 150 })
+  })
+
+  it('під порогом не дописує поруч звичайну доставку', () => {
+    const out = withDelivery([line(300), line(150, FAST_DELIVERY_TITLE)])
+    expect(out.map(l => l.title)).toEqual(['Шашлик', FAST_DELIVERY_TITLE])
+  })
+
+  it('у поріг не зараховується і рахується доставкою', () => {
+    expect(isDeliveryLine({ title: FAST_DELIVERY_TITLE })).toBe(true)
+    expect(deliveryFeeFor([line(900), line(150, FAST_DELIVERY_TITLE)])).toBe(DELIVERY_FEE)
+  })
+
+  it('видно з переліку позицій', () => {
+    expect(hasFastDelivery('Шашлик, 1.5 кг x 690 грн\nШвидка доставка, 1 шт x 150 грн')).toBe(true)
+    expect(hasFastDelivery('Шашлик, 1.5 кг x 690 грн\nДоставка замовлення, 1 шт x 50 грн')).toBe(false)
+    expect(hasFastDelivery(null)).toBe(false)
   })
 })
 
