@@ -19,6 +19,7 @@ import DeleteButton from './DeleteButton'
 import OperatorNote from '../OperatorNote'
 import { heldAsSet, NOT_HELD_SET_FILTER } from '@/lib/order-sets'
 import { hasFastDelivery } from '@/lib/delivery-fee'
+import { isPickup, PICKUP_POINT } from '@/lib/order-pickup'
 
 /**
  * Замовлення з сайту й телефону.
@@ -580,6 +581,13 @@ export default async function SiteOrdersPage({
                       <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded
                                        bg-sky-950 text-sky-400 align-middle">НП</span>
                     )}
+                    {isPickup(o.address) && (
+                      /* Самовивіз: адреса в такому замовленні — наша ж
+                         торгова точка, і без позначки воно стоїть у черзі
+                         дня як звичайна доставка */
+                      <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded
+                                       bg-emerald-950 text-emerald-300 align-middle">🏪 Самовивіз</span>
+                    )}
                   </div>
                   <div className="text-zinc-400 text-xs mt-0.5">
                     {shortDate(o.delivery_date)}
@@ -803,6 +811,13 @@ export default async function SiteOrdersPage({
                       <span className="block mt-1 w-fit px-1.5 py-0.5 rounded text-[10px] font-semibold
                                        bg-amber-950 text-amber-300">⚡ Швидка доставка</span>
                     )}
+                    {isPickup(o.address) && (
+                      <span className="block mt-1 w-fit px-1.5 py-0.5 rounded text-[10px] font-semibold
+                                       bg-emerald-950 text-emerald-300"
+                        title={`Клієнт забирає сам — ${PICKUP_POINT}. Везти не треба`}>
+                        🏪 Самовивіз
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-zinc-300 whitespace-nowrap text-xs">
                     {shortDate(o.delivery_date)}
@@ -818,6 +833,13 @@ export default async function SiteOrdersPage({
                   <td className="px-3 py-2 text-zinc-400 whitespace-nowrap">{o.customer_phone || '—'}</td>
                   <td className="px-3 py-2 text-zinc-400 text-xs max-w-[18rem]">
                     {o.address || '—'}
+                    {/* Адреса самовивозу — це наша ж точка; пишемо прямо,
+                        щоб ніхто не планував на неї кур'єра */}
+                    {isPickup(o.address) && (
+                      <span className="block mt-0.5 text-emerald-400">
+                        🏪 самовивіз — {PICKUP_POINT}, клієнт забирає сам
+                      </span>
+                    )}
                     {/* Коментар покупця — поруч з адресою, бо найчастіше
                         він саме про неї: домофон, під'їзд, «подзвоніть
                         перед приїздом». Читати його треба до того, як
