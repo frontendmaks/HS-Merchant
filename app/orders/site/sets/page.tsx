@@ -6,7 +6,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { dealUrl } from '@/lib/bitrix-portal'
 import { SITE_PLATFORMS } from '@/lib/order-source'
-import { SET_LISTS, SET_PRICE, setFilter, setProductOf, type CallStatus } from '@/lib/order-sets'
+import { SET_LISTS, setAmount, setFilter, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
 import OperatorNote from '../../OperatorNote'
 import CallActions from './CallActions'
 
@@ -103,11 +103,6 @@ export default async function SetsPage({
     return d.toLocaleDateString('en-CA')
   })()
 
-  /* Скільки сетів — із суми угоди: позицій у таких угодах немає */
-  const pieces = (o: Row) => {
-    const price = SET_PRICE[setProductOf(o.deal_title) ?? '']
-    return price && o.total ? Math.max(1, Math.round(o.total / price)) : 1
-  }
   const live = all.filter(o => o.status !== 'Скасовано' && o.call_status !== 'declined')
 
   return (
@@ -143,10 +138,10 @@ export default async function SetsPage({
       <div className="bg-zinc-900 rounded-xl border border-zinc-800 px-4 py-3 flex flex-wrap gap-x-8 gap-y-2">
         {[
           ['Заявок', live.length],
-          ['Сетів', live.reduce((s, o) => s + pieces(o), 0)],
+          ['Сетів', live.reduce((s, o) => s + setPieces(o), 0)],
           ['Обдзвонити', all.filter(TABS[0].match).length],
           ['Підтверджено', all.filter(TABS[1].match).length],
-          ['Сума', money(live.reduce((s, o) => s + (o.total ?? 0), 0))],
+          ['Сума', money(live.reduce((s, o) => s + setAmount(o), 0))],
         ].map(([label, value]) => (
           <div key={String(label)}>
             <div className="text-zinc-500 text-xs">{label}</div>
@@ -209,8 +204,8 @@ export default async function SetsPage({
                   </td>
                   <td className="px-3 py-2 text-zinc-300 min-w-[180px]">{o.address || '—'}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
-                    <span className="text-white font-semibold">{pieces(o)} шт</span>
-                    <span className="block text-zinc-500 text-xs">{money(o.total)}</span>
+                    <span className="text-white font-semibold">{setPieces(o)} шт</span>
+                    <span className="block text-zinc-500 text-xs">{money(setAmount(o))}</span>
                   </td>
                   <td className="px-3 py-2 text-zinc-400 text-xs min-w-[160px] whitespace-pre-wrap">
                     {o.customer_comment || '—'}

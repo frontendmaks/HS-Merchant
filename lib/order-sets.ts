@@ -21,6 +21,31 @@ export const SET_PRICE: Record<string, number> = {
 }
 
 /**
+ * Скільки сетів у заявці і на яку суму.
+ *
+ * Позицій у такій угоді немає зовсім, а поле суми Бітрікс здебільшого
+ * лишає нулем — там стоїть число лише тоді, коли менеджер проставив його
+ * руками. Через це список показував «0 ₴» навпроти майже кожної заявки,
+ * а підсумок зводився до суми тих двох-трьох, де число випадково було.
+ *
+ * Тому: кількість беремо з суми угоди, коли вона є (інакше заявка на один
+ * сет), а суму — більше з двох: що стоїть в угоді й скільки ці сети
+ * коштують за прайсом. Так нуль підтягується до ціни сету, а доплата,
+ * яку менеджер дописав руками (пакування, доставка), не зникає.
+ */
+export type SetOrder = { deal_title?: string | null; total?: number | null }
+
+export function setPieces(o: SetOrder): number {
+  const price = SET_PRICE[setProductOf(o.deal_title) ?? '']
+  return price && o.total ? Math.max(1, Math.round(o.total / price)) : 1
+}
+
+export function setAmount(o: SetOrder): number {
+  const price = SET_PRICE[setProductOf(o.deal_title) ?? '']
+  return price ? Math.max(o.total ?? 0, setPieces(o) * price) : (o.total ?? 0)
+}
+
+/**
  * Кожен сет — окремий список: оператори обдзвонюють їх окремо, і
  * плутати, хто що замовив, не можна. Ключ стоїть в адресі сторінки.
  */
