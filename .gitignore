@@ -49,3 +49,6 @@ bitrix-credentials.txt
 
 # Supabase CLI local cache
 supabase/.temp/
+
+# Пакет передачі стороннім розробникам: містить дані клієнтів
+handover/
