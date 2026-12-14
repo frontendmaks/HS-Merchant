@@ -6,9 +6,10 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { dealUrl } from '@/lib/bitrix-portal'
 import { SITE_PLATFORMS } from '@/lib/order-source'
-import { SET_LISTS, setAmount, setFilter, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
+import { SET_LISTS, SET_PRICE, setAmount, setFilter, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
 import OperatorNote from '../../OperatorNote'
 import CallActions from './CallActions'
+import SetPieces from './SetPieces'
 
 /**
  * Заявки на сети з сайту — список для обдзвону.
@@ -24,7 +25,7 @@ interface Row {
   id: string; external_id: string | null; bitrix_deal_id: number | null
   deal_title: string | null; customer_name: string | null; customer_phone: string | null
   address: string | null; total: number | null; status: string | null
-  customer_comment: string | null; operator_comment: string | null
+  customer_comment: string | null; operator_comment: string | null; set_pieces: number | null
   call_status: CallStatus | null; called_at: string | null; called_by: string | null
   delivery_date: string | null; created_at: string
 }
@@ -79,7 +80,7 @@ export default async function SetsPage({
   const list = SET_LISTS.find(l => l.key === set) ?? SET_LISTS[0]
 
   const service = createServiceClient()
-  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, customer_comment, operator_comment, call_status, called_at, called_by, delivery_date, created_at'
+  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, customer_comment, operator_comment, set_pieces, call_status, called_at, called_by, delivery_date, created_at'
   const lists = await Promise.all(SET_LISTS.map(async l => {
     const { data } = await service.from('orders')
       .select(COLS)
@@ -204,8 +205,9 @@ export default async function SetsPage({
                   </td>
                   <td className="px-3 py-2 text-zinc-300 min-w-[180px]">{o.address || '—'}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
-                    <span className="text-white font-semibold">{setPieces(o)} шт</span>
-                    <span className="block text-zinc-500 text-xs">{money(setAmount(o))}</span>
+                    <SetPieces id={o.id} pieces={setPieces(o)} amount={setAmount(o)}
+                      price={SET_PRICE[list.product]} edited={o.set_pieces != null}
+                      readOnly={readOnly} />
                   </td>
                   <td className="px-3 py-2 text-zinc-400 text-xs min-w-[160px] whitespace-pre-wrap">
                     {o.customer_comment || '—'}

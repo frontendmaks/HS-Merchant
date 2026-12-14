@@ -42,3 +42,26 @@ describe('сети з сайту: кількість і сума', () => {
     expect(setAmount({ deal_title: null, total: null })).toBe(0)
   })
 })
+
+describe('уточнена кількість сетів', () => {
+  const deal = 'Передзамовлення Оля - Різдвяний сет'
+
+  it('кількість, яку назвав оператор, важить більше за суму угоди', () => {
+    expect(setPieces({ deal_title: deal, total: 3290, set_pieces: 3 })).toBe(3)
+    expect(setAmount({ deal_title: deal, total: 3290, set_pieces: 3 })).toBe(9870)
+  })
+
+  it('зменшена кількість зменшує й суму, а не лишає стару з угоди', () => {
+    expect(setAmount({ deal_title: deal, total: 6580, set_pieces: 1 })).toBe(3290)
+  })
+
+  it('без уточнення рахуємо з суми, як раніше', () => {
+    expect(setPieces({ deal_title: deal, total: 6580, set_pieces: null })).toBe(2)
+    expect(setAmount({ deal_title: deal, total: 6580, set_pieces: null })).toBe(6580)
+  })
+
+  it('новорічний рахується за своєю ціною', () => {
+    const o = { deal_title: 'Передзамовлення Іван - Новорічний сет', total: 0, set_pieces: 2 }
+    expect(setAmount(o)).toBe(8580)
+  })
+})
