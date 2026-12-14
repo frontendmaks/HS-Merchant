@@ -33,16 +33,37 @@ export const SET_PRICE: Record<string, number> = {
  * коштують за прайсом. Так нуль підтягується до ціни сету, а доплата,
  * яку менеджер дописав руками (пакування, доставка), не зникає.
  */
-export type SetOrder = { deal_title?: string | null; total?: number | null }
+export type SetOrder = {
+  deal_title?: string | null
+  total?: number | null
+  /** Кількість, яку оператор уточнив у розмові; null — рахуємо з суми */
+  set_pieces?: number | null
+}
+
+/** Більше за стільки сетів в одну заявку не беруть — захист від зайвого нуля */
+export const MAX_SET_PIECES = 99
 
 export function setPieces(o: SetOrder): number {
+  /*
+   * Домовлене в розмові важить більше за суму угоди: клієнт замовив один
+   * сет на сайті, а по телефону вирішив узяти три — і в угоді далі стоїть
+   * ціна одного, бо поле суми в цій воронці Бітрікс через API не міняє.
+   */
+  if (o.set_pieces) return o.set_pieces
   const price = SET_PRICE[setProductOf(o.deal_title) ?? '']
   return price && o.total ? Math.max(1, Math.round(o.total / price)) : 1
 }
 
 export function setAmount(o: SetOrder): number {
   const price = SET_PRICE[setProductOf(o.deal_title) ?? '']
-  return price ? Math.max(o.total ?? 0, setPieces(o) * price) : (o.total ?? 0)
+  if (!price) return o.total ?? 0
+  /*
+   * Уточнену кількість рахуємо просто за прайсом. Інакше заявка, в якій
+   * кількість зменшили (було два сети, лишили один), показувала б стару,
+   * більшу суму з угоди — і підсумок дня брехав би на користь складу.
+   */
+  if (o.set_pieces) return o.set_pieces * price
+  return Math.max(o.total ?? 0, setPieces(o) * price)
 }
 
 /**
