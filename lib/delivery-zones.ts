@@ -256,25 +256,57 @@ export class GeocoderUnavailable extends Error {
  * адрес назавжди.
  */
 type Answer =
-  | { kind: 'found'; point: Geocoded }
+  | { kind: 'found'; point: Geocoded; /** Відповідь про сам будинок, а не про вулицю */ house: boolean }
   | { kind: 'missing' }
   | { kind: 'unavailable'; status: number | string }
 
+/** Чи є в запиті номер будинку — окреме число, а не індекс і не «Сокіл-3» */
+export function asksHouse(query: string): boolean {
+  return /(^|[\s,])\d{1,4}\s*[а-яіїєґa-z]?([\s,]|$)/iu.test(query)
+}
+
+interface Hit {
+  lat: string
+  lon: string
+  display_name: string
+  address?: { house_number?: string }
+}
+
 async function ask(query: string): Promise<Answer> {
   try {
+    /*
+     * Беремо кілька відповідей і просимо розібрану адресу.
+     *
+     * Перша відповідь не завжди про будинок: на «Виговського 31» геокодер
+     * першою віддає вулицю Виговського в Рудні — без номера, за сім
+     * кілометрів від Івана Виговського, де той будинок стоїть. Номер
+     * будинку в розібраній адресі — єдине, за чим «тут» відрізняється
+     * від «десь на вулиці з такою назвою».
+     */
     const url = 'https://nominatim.openstreetmap.org/search'
-      + '?format=json&limit=1&countrycodes=ua&accept-language=uk&q=' + encodeURIComponent(query)
+      + '?format=json&limit=5&addressdetails=1&countrycodes=ua&accept-language=uk&q='
+      + encodeURIComponent(query)
     const res = await fetch(url, {
       headers: { 'User-Agent': GEOCODER_UA },
       signal: AbortSignal.timeout(15_000),
     })
     if (!res.ok) return { kind: 'unavailable', status: res.status }
 
-    const hits = await res.json() as { lat: string; lon: string; display_name: string }[]
-    const first = hits[0]
-    return first
-      ? { kind: 'found', point: { lat: Number(first.lat), lng: Number(first.lon), display_name: first.display_name } }
-      : { kind: 'missing' }
+    const hits = await res.json() as Hit[]
+    // Питали про будинок — беремо відповідь про будинок, якщо вона є
+    const wanted = asksHouse(query)
+      ? hits.find(h => h.address?.house_number) ?? hits[0]
+      : hits[0]
+    if (!wanted) return { kind: 'missing' }
+
+    return {
+      kind: 'found',
+      house: !!wanted.address?.house_number,
+      point: {
+        lat: Number(wanted.lat), lng: Number(wanted.lon),
+        display_name: wanted.display_name,
+      },
+    }
   } catch (e) {
     return { kind: 'unavailable', status: e instanceof Error ? e.name : 'error' }
   }
@@ -523,7 +555,7 @@ interface Variant {
   within?: string
 }
 
-function queryVariants(address: string): Variant[] {
+export function queryVariants(address: string): Variant[] {
   const a = tidyAddress(address)
   const mentionsCity = /львів|брюховичі|винники|сокільники|зимна вода|рудно|малехів|солонка|пустомити|сихів/i.test(a)
 
@@ -543,6 +575,19 @@ function queryVariants(address: string): Variant[] {
    * відповідає на те саме питання, що й точний будинок.
    */
   const streetOnly = a.replace(/,?\s*\d+\s*[а-яіїєґa-z]?\s*$/iu, '').trim()
+
+  /**
+   * Та сама адреса без слова «вулиця».
+   *
+   * Слово «вул.» прив'язує геокодер до назви буквально, а назв у Львові по
+   * дві редакції: «Івана Виговського» в Сигнівці й просто «Виговського» в
+   * Рудні. На «Львів, вул. Виговського 31» він упевнено віддає Рудно — там
+   * назва збігається слово в слово, хоч будинку з таким номером на ній
+   * немає. Без «вул.» той самий запит знаходить будинок 31 на Івана
+   * Виговського, тобто там, куди справді їде кур'єр.
+   */
+  const noType = a.replace(
+    /(^|,\s*)([Вв]улиця|[Вв]ул|[Пп]роспект|[Пп]росп|[Пп]ровулок|[Пп]ров)\.?\s+/gu, '$1')
 
   /** Назва латиницею — геокодер знає ці вулиці лише українською */
   const cyrillic = hasLatin(a) ? toCyrillic(a) : null
@@ -612,6 +657,7 @@ function queryVariants(address: string): Variant[] {
     city(a),
     a,
     ...(withoutLetter !== a ? [city(withoutLetter)] : []),
+    ...(noType !== a ? [city(noType)] : []),
 
     ...(cyrillic && cyrillic !== a ? [city(cyrillic), cyrillic] : []),
     ...streetSpellings(a).map(city),
@@ -647,10 +693,26 @@ function queryVariants(address: string): Variant[] {
 
   const seen = new Set<string>()
   const out: Variant[] = []
+  /*
+   * Прочитання, що загубило номер будинку, точним не буває.
+   *
+   * «Львів, вул. Виговського, 33а» коротшає до «Львів, вул. Виговського» —
+   * і це вже питання про вулицю, хай і складене зі списку точних. Доти
+   * відповідь на нього поверталась як точна: вулиця Виговського в Рудні
+   * ставала адресою будинку в Сигнівці, зі складом М 10 і без жодної
+   * примітки. Тепер такі запити чекають у черзі разом з іншими
+   * «десь тут» — і підписані так само.
+   */
+  const wantsHouse = asksHouse(a)
+  const lostHouse: Variant[] = []
 
   for (const query of exact) {
     if (query.replace(/[^\p{L}]/gu, '').length < 4 || seen.has(query)) continue
     seen.add(query)
+    if (wantsHouse && !asksHouse(query)) {
+      lostHouse.push({ query, approximate: true, vague: 'street' })
+      continue
+    }
     out.push({ query, approximate: false })
   }
   /*
@@ -665,9 +727,11 @@ function queryVariants(address: string): Variant[] {
     out.push({ ...variant, approximate: false })
   }
 
-  for (const variant of rough) {
-    if (variant.query.replace(/[^\p{L}]/gu, '').length < 4 || seen.has(variant.query)) continue
-    seen.add(variant.query)
+  const queued = new Set(out.map(v => v.query))
+  for (const variant of [...lostHouse, ...rough]) {
+    if (variant.query.replace(/[^\p{L}]/gu, '').length < 4) continue
+    if (queued.has(variant.query)) continue
+    queued.add(variant.query)
     out.push({ ...variant, approximate: true })
   }
 
@@ -738,7 +802,7 @@ export function sameStreet(address: string, display: string | null | undefined):
  * записи кешу з нижчою версією перепитуються, замість того щоб вічно
  * повертати координати, знайдені за старим правилом.
  */
-const RESOLVER_VERSION = 10
+const RESOLVER_VERSION = 11
 
 async function remember(
   service: Service,
@@ -814,9 +878,28 @@ export async function geocode(
         continue
       }
 
-      const point = { ...answer.point, approximate: variant.approximate, vague: variant.vague }
-      firstHit ??= point
-      if (zoneAt(point, zones)) {
+      /*
+       * Питали про будинок, а відповіли про вулицю — це «десь тут».
+       *
+       * Доти такий збіг рахувався точним лише тому, що точним був задуманий
+       * запит, і склад мовчки ставився за ним. Саме так Виговського 31
+       * переїхало в Рудно: геокодер віддав вулицю зі схожою назвою на
+       * іншому кінці міста, без жодного номера, а Мерчант написав «М 10»
+       * з виглядом упевненості. Тепер такий збіг доживає до кінця переліку:
+       * коротші прочитання ще можуть знайти сам будинок, а якщо не
+       * знайдуть — він лишиться, але вже підписаний як приблизний.
+       */
+      const houseless = !variant.approximate && asksHouse(variant.query) && !answer.house
+
+      const point = {
+        ...answer.point,
+        approximate: variant.approximate || houseless,
+        vague: houseless ? ('street' as const) : variant.vague,
+      }
+      // Запасний варіант теж має бути найкращим із знайдених: точний
+      // будинок поза зонами каже більше, ніж вулиця без номера
+      if (!firstHit || (firstHit.approximate && !point.approximate)) firstHit = point
+      if (!houseless && zoneAt(point, zones)) {
         await remember(service, query, point)
         return point
       }
