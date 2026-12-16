@@ -51,4 +51,17 @@ describe('де це правило працює', () => {
     const patch = readFileSync('app/api/orders/[id]/site/route.ts', 'utf8')
     expect(patch).toContain('const kind = shippingOf(order.shipping as string | null, address)')
   })
+
+  it('перенесення на інший день несе спосіб доставки з собою', () => {
+    const relocate = readFileSync('lib/order-relocate.ts', 'utf8')
+    // І в новий рядок Мерчанта, і в нову угоду — інакше посилка випаде
+    // з вкладки «Нова Пошта» і стане в чергу дня як кур'єрська
+    expect(relocate).toContain('shipping: kind')
+    expect(relocate).toContain('[FIELD.shipping]: kind === \'np\' ? SHIPPING_NP : SHIPPING_DELIVERY')
+  })
+
+  it('адреса перенесеного замовлення впізнається навіть без поля угоди', () => {
+    // Замовлення №2 на 17 грудня: відділення в Чернівцях, поле порожнє
+    expect(shippingOf(null, 'м.Чернівці вул. Руська 248 - О  Відділення 1')).toBe('np')
+  })
 })

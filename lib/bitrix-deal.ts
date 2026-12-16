@@ -48,9 +48,9 @@ export const FIELD = {
 /** «Готівка при отриманні» — як платять за телефонне замовлення */
 const PAYMENT_CASH = 173
 /** «Доставка» — на відміну від самовивозу й Нової Пошти */
-const SHIPPING_DELIVERY = 176
+export const SHIPPING_DELIVERY = 176
 /** «Нова Пошта» — те саме поле угоди, інше значення */
-const SHIPPING_NP = 425
+export const SHIPPING_NP = 425
 
 interface OrderRow {
   id: string
