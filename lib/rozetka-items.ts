@@ -132,7 +132,19 @@ export function buildItem(
     return { error: 'немає сталого коду товару', name: label }
   }
 
-  const catId = Number(ctx.categoryIds[p.category_name ?? ''] ?? 0)
+  /*
+   * Категорія товару важить більше за категорію його групи.
+   *
+   * Зіставлення в панелі робиться на нашу категорію, і для їжі цього
+   * досить. Але «Товари для дому» вміщають і еко-сумку, і фольгу, і
+   * вологі серветки — у Rozetka це три різні гілки, і однієї спільної
+   * для них немає. Тому поруч із товаром живе виняток, той самий
+   * `_rz_category`, який уже розуміє XML-фід; API-вивантаження його
+   * доти не читало, і чотири позиції щогодини поверталися з
+   * «категорію не зіставлено».
+   */
+  const own = String((fp.custom_params as Record<string, unknown> | null)?.['_rz_category'] ?? '').trim()
+  const catId = Number(own || ctx.categoryIds[p.category_name ?? ''] || 0)
   if (!catId) {
     return { error: `категорію «${p.category_name ?? '—'}» не зіставлено з Rozetka`, name: label }
   }

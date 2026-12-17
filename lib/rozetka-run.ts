@@ -148,7 +148,15 @@ export async function uploadRozetkaItems(
     if (id) producerIds[brand] = id
   }
 
-  const usedCategories = [...new Set(Object.values(categoryIds).map(Number).filter(Boolean))]
+  /* Категорії беремо і з зіставлення груп, і з винятків біля товарів:
+     без характеристик такої категорії картка поїхала б порожньою */
+  const ownCategories = active
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .map(r => Number(String((r.custom_params as any)?.['_rz_category'] ?? '')))
+    .filter(Boolean)
+  const usedCategories = [...new Set([
+    ...Object.values(categoryIds).map(Number), ...ownCategories,
+  ].filter(Boolean))]
   const ctx: RozetkaItemContext = {
     categoryIds, producerIds,
     categoryAttrs: await categoryAttributes(service, usedCategories),
