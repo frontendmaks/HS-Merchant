@@ -51,6 +51,21 @@ export async function rozetkaCatalogChecks(): Promise<Check[]> {
     })
   }
 
+  /*
+   * Найтихіше з усього: картка ціла, модерацію пройшла, а не продається,
+   * бо магазин не активовано. Саме в такому стані 17 грудня опинився
+   * увесь канал — 264 картки, і жоден журнал про це не писав.
+   */
+  const inactive = byStatus(RZ_STATUS.shopInactive)
+  if (inactive.length) {
+    checks.push({
+      key: 'rozetka-shop-inactive',
+      label: 'Rozetka: магазин не активовано',
+      why: 'картки чекають не модератора, а активації магазину — і запис по API теж заборонено',
+      count: inactive.length, sample: names(inactive), severity: 'bad', href: '/feeds',
+    })
+  }
+
   const rejected = byStatus(RZ_STATUS.rejected)
   if (rejected.length) {
     const why = comments(rejected)
