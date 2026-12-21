@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { windowsFrom, slotsForDate, SLOTS } from '@/lib/delivery-slots'
-import { labelsFor } from '@/lib/delivery-periods'
+import { labelsFor, warehouseInPlay } from '@/lib/delivery-periods'
 
 /** Як години лежать у налаштуваннях — ключ складу в нижньому регістрі */
 const HOURS = {
@@ -84,5 +84,47 @@ describe('час прийому зі сторінки «Періоди» діє 
   it('18:00 Гуртівні лишає її вечір до 17:40, як і доти', () => {
     const open = slotsForDate('2026-12-01', 20, at('17:35'), gurt, 18 * 60)
     expect(open.find(s => s.label === '18:00-20:00')?.available).toBe(true)
+  })
+})
+
+/*
+ * Склад, обраний руками, вирішує, які вікна бачить оператор.
+ *
+ * 21 грудня о 13:46 форма пропонувала ЦУМівське 17:00-20:00 для
+ * Гуртівні й відмовляла на прийманні: «Період 17:00-20:00 уже
+ * недоступний». Оформляли в обхід — на складі, який пропонує форма,
+ * а тоді міняли.
+ */
+describe('чий склад показуємо оператору', () => {
+  it('обраний руками старший за вирахуваний з адреси', () => {
+    expect(warehouseInPlay({
+      chosen: 'Гуртівня онлайн', pinned: true, byAddress: 'МЕ ЦУМ онлайн',
+    })).toBe('Гуртівня онлайн')
+  })
+
+  it('поки людина не обрала — вирішує адреса', () => {
+    expect(warehouseInPlay({
+      chosen: 'МЕ ЦУМ онлайн', pinned: false, byAddress: 'Санта онлайн',
+    })).toBe('Санта онлайн')
+  })
+
+  it('адреса мовчить — лишається те, що в полі', () => {
+    expect(warehouseInPlay({ chosen: 'Гуртівня онлайн', byAddress: null }))
+      .toBe('Гуртівня онлайн')
+  })
+
+  it('порожній вибір не вважається вибором', () => {
+    expect(warehouseInPlay({ chosen: '  ', pinned: true, byAddress: 'Санта онлайн' }))
+      .toBe('Санта онлайн')
+    expect(warehouseInPlay({ chosen: null, pinned: true, byAddress: null })).toBe(null)
+  })
+
+  it('у вікнах обраного складу вечірнє вікно — її власне', () => {
+    const wh = warehouseInPlay({
+      chosen: 'Гуртівня онлайн', pinned: true, byAddress: 'АС 2 онлайн',
+    })
+    const windows = windowsFrom(labelsFor(HOURS, {}, wh)).map(s => s.label)
+    expect(windows).toContain('18:00-20:00')
+    expect(windows).not.toContain('17:00-20:00')
   })
 })
