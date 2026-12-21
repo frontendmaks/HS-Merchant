@@ -7,6 +7,7 @@ import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { cronHealth, orderChecks, recentFailures, fractionalPieceCheck, fixedDayCheck, type JobState } from '@/lib/system-health'
 import { marketplacePriceCheck } from '@/lib/marketplace-price-check'
 import { rozetkaCatalogChecks } from '@/lib/rozetka-moderation'
+import { boardChecks } from '@/lib/trello-cards'
 
 /**
  * Стан системи.
@@ -40,7 +41,7 @@ export default async function HealthPage() {
   if (!canAccess('health', role)) redirect('/orders')
 
   const service = createServiceClient()
-  const [jobs, baseChecks, failures, mpPrice, rzCatalog, fractional, fixedDay] = await Promise.all([
+  const [jobs, baseChecks, failures, mpPrice, rzCatalog, fractional, fixedDay, board] = await Promise.all([
     cronHealth(service),
     orderChecks(service),
     recentFailures(service),
@@ -49,8 +50,10 @@ export default async function HealthPage() {
     rozetkaCatalogChecks().catch(() => []),
     fractionalPieceCheck(service).catch(() => null),
     fixedDayCheck(service).catch(() => null),
+    boardChecks(service).catch(() => []),
   ])
-  const checks = [...baseChecks, mpPrice, ...rzCatalog, fractional, fixedDay].filter(c => c != null)
+  const checks = [...baseChecks, mpPrice, ...rzCatalog, fractional, fixedDay, ...board]
+    .filter(c => c != null)
 
   const broken = jobs.filter(j => j.state !== 'ok')
   const working = jobs.filter(j => j.state === 'ok')
