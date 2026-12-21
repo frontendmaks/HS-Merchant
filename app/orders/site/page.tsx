@@ -49,6 +49,8 @@ interface Row {
   total: number | null; status: string | null; share_token: string | null
   auto_done_at: string | null; auto_problem: string | null; chat_sent_at: string | null; chat_error: string | null
   bitrix_deal_id: number | null; bitrix_error: string | null
+  /** Куди перенесли це замовлення: id нового примірника на іншому дні */
+  moved_to_order_id: string | null
   customer_comment: string | null
   /** Позиції рядками — з них видно швидку доставку */
   items: string | null
@@ -228,7 +230,7 @@ export default async function SiteOrdersPage({
 
   const supabase = createServiceClient()
 
-  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, customer_comment, operator_comment, shipping, deal_title, items, call_status, review:order_reviews(rating, comment)'
+  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, moved_to_order_id, customer_comment, operator_comment, shipping, deal_title, items, call_status, review:order_reviews(rating, comment)'
 
   const pager = <T,>(q: unknown) => q as unknown as {
     range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
@@ -368,6 +370,48 @@ export default async function SiteOrdersPage({
   const pageCount = Math.max(1, Math.ceil(orders.length / 50))
   const page = Math.min(pageCount, Math.max(1, Number(pageParam) || 1))
   const visibleOrders = orders.slice((page - 1) * 50, page * 50)
+  /*
+   * Перенесення — те, що видно лише з обох боків.
+   *
+   * Перенесене замовлення живе двома рядками: скасованим на старий день
+   * і новим на новий. Поодинці кожен з них виглядає або безпричинним
+   * скасуванням, або замовленням нізвідки, і саме це бачив оператор:
+   * «в мерчанті не відображає, що перенесено з 21.12».
+   *
+   * Другий бік пари в цей день не потрапляє — він в іншому дні, — тож
+   * питаємо про нього окремо, і лише про те, що зараз на екрані.
+   */
+  const shown = visibleOrders.map(o => o.id)
+  const targets = visibleOrders
+    .map(o => o.moved_to_order_id).filter(Boolean) as string[]
+
+  const [cameFrom, wentTo] = await Promise.all([
+    shown.length
+      ? supabase.from('orders')
+        .select('id, delivery_date, manual_number, moved_to_order_id')
+        .in('moved_to_order_id', shown)
+      : Promise.resolve({ data: [] as never[] }),
+    targets.length
+      ? supabase.from('orders')
+        .select('id, delivery_date, manual_number')
+        .in('id', targets)
+      : Promise.resolve({ data: [] as never[] }),
+  ])
+
+  type Side = { delivery_date: string | null; manual_number: number | null }
+  const movedFrom = new Map<string, Side>()
+  for (const r of (cameFrom.data ?? []) as unknown as (Side & { moved_to_order_id: string })[]) {
+    movedFrom.set(r.moved_to_order_id, r)
+  }
+  const movedTo = new Map<string, Side>()
+  for (const r of (wentTo.data ?? []) as unknown as (Side & { id: string })[]) {
+    movedTo.set(r.id, r)
+  }
+
+  /** «2026-12-21» → «21.12» */
+  const shortDay = (d: string | null | undefined) =>
+    d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '—'
+
   const pageHref = (next: number) => '?' + new URLSearchParams({
     date, stage, wh, slot, src, q, period, page: String(next),
   })
@@ -755,6 +799,21 @@ export default async function SiteOrdersPage({
                       <span className="block text-red-400 text-xs"
                         title="Цього дня під цим номером є ще одне замовлення">
                         ⚠ номер зайнято двічі
+                      </span>
+                    )}
+                    {/* Перенесення: обидва боки кажуть, звідки й куди */}
+                    {o.moved_to_order_id && (
+                      <span className="block text-sky-400 text-xs"
+                        title="Замовлення не втрачене: його перенесли на інший день">
+                        перенесено на {shortDay(movedTo.get(o.moved_to_order_id)?.delivery_date)}
+                        {movedTo.get(o.moved_to_order_id)?.manual_number != null
+                          && ` → №${movedTo.get(o.moved_to_order_id)?.manual_number}`}
+                      </span>
+                    )}
+                    {movedFrom.has(o.id) && (
+                      <span className="block text-sky-400 text-xs"
+                        title="Це те саме замовлення, перенесене з іншого дня">
+                        перенесено з {shortDay(movedFrom.get(o.id)?.delivery_date)}
                       </span>
                     )}
                     {sharesPerson(o) && (

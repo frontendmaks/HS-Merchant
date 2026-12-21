@@ -18,10 +18,13 @@ import { getSetting } from '@/lib/settings'
 import { phoneKey } from '@/lib/phone'
 import { slotStartMinutes } from '@/lib/bitrix-slots'
 import { kyivToday, kyivMinutesNow } from '@/lib/delivery-slots'
+import type { Check } from '@/lib/system-health'
 
 type Service = ReturnType<typeof createServiceClient>
 
 const MARK = '— — — Мерчант — — —'
+
+const PREORDER = 'ПЕРЕДЗАМОВЛЕННЯ'
 
 /** Усе, що потрібно, аби зіставити картку із замовленням і дописати її */
 const COLUMNS = 'id, platform, manual_number, delivery_date, delivery_slot, address, customer_name, customer_phone, warehouse, share_token, status, trello_card_id, duplicate_of, customer_comment'
@@ -33,6 +36,10 @@ export interface CardResult {
   moved: number
   /** Скільки карток чекає свого вечора в «Нових замовленнях» */
   waiting: number
+  /** Картки скасованих замовлень, прибрані з робочого списку */
+  retired: number
+  /** Скільки карток у списку лишилось поза проходом */
+  skipped: number
   unmatched: { card: string; why: string }[]
   problems: { card: string; number: number | null; issues: string[] }[]
   error?: string
@@ -217,10 +224,20 @@ function ourBlock(order: OrderRow, issues: string[]): string {
 
 export async function enrichNewCards(
   service: Service,
-  { limit = 40, orderIds }: { limit?: number; orderIds?: string[] } = {},
+  /*
+   * Межа — запобіжник, а не розклад.
+   *
+   * Сорок карток здавалось із запасом, поки в «Нових замовленнях» їх було
+   * двадцять. 21 грудня там лежало шістдесят сім: двадцять сім останніх
+   * не оглядались зовсім — ні номера, ні бланка, ні переїзду на склад, —
+   * і дізнались ми про це від оператора, а не зі своїх же журналів.
+   * Тепер беремо всі, а скільки лишилось поза проходом — кажемо вголос.
+   */
+  { limit = 200, orderIds }: { limit?: number; orderIds?: string[] } = {},
 ): Promise<CardResult> {
   const result: CardResult = {
-    looked: 0, numbered: 0, linked: 0, moved: 0, waiting: 0, unmatched: [], problems: [],
+    looked: 0, numbered: 0, linked: 0, moved: 0, waiting: 0, retired: 0, skipped: 0,
+    unmatched: [], problems: [],
   }
 
   if (!trelloConfigured()) return { ...result, error: 'TRELLO_KEY/TRELLO_TOKEN не налаштовано' }
@@ -231,8 +248,10 @@ export async function enrichNewCards(
     const marketList = await getSetting(service, 'trello_marketplace_list')
     const board = await getSetting(service, 'trello_board')
     const matched: { card: TrelloCard; order: OrderRow }[] = []
-    const cards = (await listCards(listId)).slice(0, limit)
+    const inList = await listCards(listId)
+    const cards = inList.slice(0, limit)
     result.looked = cards.length
+    result.skipped = inList.length - cards.length
     if (!cards.length) return result
 
     /*
@@ -370,6 +389,59 @@ export async function enrichNewCards(
       }
     }
 
+    /*
+     * Скасоване замовлення теж має свою картку — і вона не йде з дошки.
+     *
+     * Скасування з Мерчанта прибирає картку одразу: статус міняє спільна
+     * дорога, а вона кличе `cardCanceled`. Скасування з Бітрікса тією
+     * дорогою не йде — синхронізація лише переписує статус. Картка
+     * лишається серед робочих назавжди, бо живого замовлення на її день
+     * більше немає: для проходу вона просто «нічия».
+     *
+     * Так і росла купа. Переважно це перенесення: оператор скасовує
+     * угоду на 21-ше й заводить нову на 22-ге, і стара картка лишається
+     * лежати. Прибираємо її самі — в «Не доставлено», де її видно.
+     */
+    const canceledByPhoneDay = new Map<string, OrderRow>()
+    for (const o of orders) {
+      if (o.status !== 'Скасовано' || !o.delivery_date) continue
+      const key = phoneKey(o.customer_phone)
+      if (key) canceledByPhoneDay.set(`${key}|${o.delivery_date}`, o)
+    }
+
+    /*
+     * Живі замовлення того самого телефону — щоб сказати, чому не збіглось.
+     *
+     * «Замовлення за цим телефоном не знайдено» — відповідь, з якою нема
+     * що робити. Найчастіше замовлення є, просто на інший день:
+     * передзамовлення на 24-те, а в картці 22-ге. Так і кажемо.
+     */
+    const liveByPhone = new Map<string, OrderRow[]>()
+    for (const o of orders) {
+      if (o.status === 'Скасовано' || o.duplicate_of) continue
+      const key = phoneKey(o.customer_phone)
+      if (key) liveByPhone.set(key, [...(liveByPhone.get(key) ?? []), o])
+    }
+
+    let failedList: string | null | undefined
+    const retire = async (card: TrelloCard): Promise<boolean> => {
+      if (failedList === undefined) {
+        const lists = await boardLists(board)
+        failedList = lists.find(l => /не\s*достав/i.test(l.name))?.id ?? null
+      }
+      if (!failedList) return false
+      await updateCard(card.id, { idList: failedList })
+      result.retired++
+      return true
+    }
+
+    const elsewhere = (phones: string[], date: string | null): string | null => {
+      const found = phones.flatMap(p => liveByPhone.get(p) ?? [])
+      if (!found.length) return null
+      const days = [...new Set(found.map(o => `${o.delivery_date ?? 'без дня'} (${o.status})`))]
+      return `у картці ${date ?? 'немає дати'}, а замовлення цього телефону — ${days.slice(0, 3).join(', ')}`
+    }
+
     const soleByAddress = (cardText: string, date: string | null): OrderRow | null => {
       // Збираємо всі збіги, а не перший-ліпший: кілька різних адрес у
       // тексті однієї картки означають, що ми не знаємо, котра з них її
@@ -404,16 +476,45 @@ export async function enrichNewCards(
         .map(p => undatedByPhone.get(p))
         .find(found => found?.length === 1)?.[0]
 
+      /*
+       * Передзамовлення днями не збігається — і це не хиба даних.
+       *
+       * У картці стоїть день, який інтеграція взяла з угоди при її
+       * появі, а передзамовлення живе тим днем, на який його чекають:
+       * сети на 24-те, різдвяні — на 23-тє. За «телефон + день» такі
+       * картки не чіпляються ніколи, і їх назбиралось одинадцять
+       * у «Нових замовленнях» — без номера, без бланка, нічиїх.
+       *
+       * Чіпляємо за самим телефоном, коли живе замовлення в нього одне.
+       * Розбіжність дня при цьому не ховається: її й так пише `issuesOf`
+       * у самій картці — виправляти день не наша справа, але знати про
+       * нього має той, хто з карткою працює.
+       */
+      const preorder = date
+        ? phones.map(p => (liveByPhone.get(p) ?? []))
+          .find(found => found.length === 1 && found[0].status === PREORDER)?.[0]
+        : undefined
+
       const order = hit
         ?? undated
+        ?? preorder
         ?? soleByAddress(addressKey(card.name + ' ' + card.desc), date)
 
       if (!order) {
+        const canceled = date
+          ? phones.map(p => canceledByPhoneDay.get(`${p}|${date}`)).find(Boolean)
+          : undefined
+
+        if (canceled && await retire(card)) continue
+
         result.unmatched.push({
           card: card.name.slice(0, 60),
-          why: phones.length
-            ? `замовлення на ${date ?? 'цю дату'} за цим телефоном не знайдено`
-            : 'ні телефону, ні єдиного замовлення за адресою',
+          why: !phones.length
+            ? 'ні телефону, ні єдиного замовлення за адресою'
+            : canceled
+              ? 'замовлення скасовано, а списку «Не доставлено» на дошці немає'
+              : elsewhere(phones, date)
+                ?? `замовлення на ${date ?? 'цю дату'} за цим телефоном не знайдено`,
         })
         continue
       }
@@ -1037,6 +1138,17 @@ export async function cardCanceled(
       const cards = await listCards(list.id)
       const found = cards.find(c => {
         const text = `${c.name}\n${c.desc}`
+        /*
+         * День картки має збігатись із днем замовлення.
+         *
+         * Без цього скасування з'їдало чужу картку. Перенесення виглядає
+         * як скасування на 21-ше й нове замовлення на 22-ге — той самий
+         * телефон, та сама адреса, — і пошук «за телефоном і адресою»
+         * радо знаходив свіжу картку нового дня та клав її в
+         * «Не доставлено». Замовлення лишалось без картки зовсім.
+         */
+        const day = dateFromDesc(c.desc)
+        if (order.delivery_date && day && day !== order.delivery_date) return false
         if (number && c.name.trim().startsWith(number)) return true
         return !!phone && phonesIn(text).includes(phone)
           && (!order.address || addressKey(text).includes(addressKey(order.address as string)))
@@ -1055,4 +1167,68 @@ export async function cardCanceled(
   } catch (e) {
     return { ok: false, note: e instanceof Error ? e.message : 'помилка Trello' }
   }
+}
+
+/**
+ * Що видно на дошці збоку.
+ *
+ * Про обидві ці біди ми дізнавались від оператора: «багато замовлень
+ * висять у "нові замовлення" і не розкидаються по комплектаціях, і дві
+ * штуки взагалі не створились». У журналах проходу все це було — але
+ * числами, на які ніхто не дивиться.
+ */
+export async function boardChecks(service: Service): Promise<Check[]> {
+  if (!trelloConfigured()) return []
+  if (!await getSetting(service, 'trello_enrich')) return []
+
+  const checks: Check[] = []
+  const today = kyivToday()
+
+  try {
+    const listId = await getSetting(service, 'trello_new_list')
+    const cards = await listCards(listId)
+    const edge = Date.now() - 36 * 60 * 60 * 1000
+
+    const stale = cards.filter(c => Date.parse(c.dateLastActivity ?? '') < edge)
+    if (stale.length) {
+      checks.push({
+        key: 'trello-stale-new',
+        label: 'Картки залежались у «Нових замовленнях»',
+        why: 'їх не зчепило із замовленням, тож вони не поїдуть на склад самі',
+        count: stale.length, sample: stale.slice(0, 6).map(c => c.name.slice(0, 50)),
+        severity: 'warn', href: '/orders/site',
+      })
+    }
+  } catch { /* дошка може й не відповісти — сторінка стану від цього не падає */ }
+
+  /*
+   * Замовлення без картки.
+   *
+   * Картки створює чинна інтеграція, і коли вона одну пропускає, на
+   * складі про замовлення просто не знають. Беремо лише те, що вже
+   * мало з'явитись: сьогодні й завтра, заведене понад півгодини тому.
+   */
+  const soon = new Date(Date.now() + 86_400_000).toLocaleDateString('en-CA')
+  const { data: cardless } = await service.from('orders')
+    .select('manual_number, external_id, delivery_date')
+    .in('platform', ['site', 'manual'])
+    .gte('delivery_date', today).lte('delivery_date', soon)
+    .not('status', 'in', '("Скасовано","Виконано")')
+    .is('trello_card_id', null)
+    .lt('created_at', new Date(Date.now() - 30 * 60_000).toISOString())
+    .limit(50)
+
+  if (cardless?.length) {
+    checks.push({
+      key: 'trello-no-card',
+      label: 'Замовлення без картки на дошці',
+      why: 'склад про нього не знає: картки в «Нових замовленнях» немає',
+      count: cardless.length,
+      sample: cardless.slice(0, 6).map(o =>
+        o.manual_number != null ? `№${o.manual_number}` : (o.external_id as string ?? '—')),
+      severity: 'bad', href: '/orders/site',
+    })
+  }
+
+  return checks
 }
