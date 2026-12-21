@@ -5,7 +5,7 @@ import { resolveAddress, GeocoderUnavailable } from '@/lib/delivery-zones'
 import { slotsForDate, firstAvailable, windowsFrom } from '@/lib/delivery-slots'
 import { getSetting } from '@/lib/settings'
 import { loadShopHours } from '@/lib/shop-hours'
-import { loadPeriods, labelsFor, acceptUntilFor } from '@/lib/delivery-periods'
+import { loadPeriods, labelsFor, acceptUntilFor, warehouseInPlay } from '@/lib/delivery-periods'
 
 /**
  * POST /api/orders/manual/resolve
@@ -19,8 +19,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { address, date, warehouse } = await req.json().catch(() => ({})) as
-    { address?: string; date?: string; warehouse?: string }
+  const { address, date, warehouse, pinned } = await req.json().catch(() => ({})) as
+    { address?: string; date?: string; warehouse?: string; pinned?: boolean }
 
   const service = createServiceClient()
 
@@ -51,15 +51,11 @@ export async function POST(req: NextRequest) {
 
   const buffer = await getSetting(service, 'delivery_buffer_minutes')
 
-  /*
-   * Періоди — того складу, звідки поїде.
-   *
-   * Склад беремо спершу з адреси, а як вона мовчить — той, що оператор
-   * обрав руками. Інакше Гуртівні показувались чужі вікна, і її вечір
-   * закривався на годину раніше, ніж вона возить.
-   */
+  /* Періоди — того складу, звідки поїде: див. `warehouseInPlay` */
   const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
-  const forWarehouse = resolved.warehouse ?? warehouse ?? null
+  const forWarehouse = warehouseInPlay({
+    chosen: warehouse, pinned, byAddress: resolved.warehouse,
+  })
   const windows = windowsFrom(labelsFor(hours, periods, forWarehouse))
   /* Час прийому зі сторінки «Періоди» — він теж належить складу */
   const accept = forWarehouse ? acceptUntilFor(periods, forWarehouse) : null

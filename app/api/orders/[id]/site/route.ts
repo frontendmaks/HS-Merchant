@@ -57,7 +57,20 @@ export async function GET(
   const slots = windowsFrom(labelsFor(hours, periods, order.warehouse as string | null))
     .map(s => s.label)
 
-  return NextResponse.json({ order, items: items ?? [], slots })
+  /*
+   * Вікна всіх складів, а не лише теперішнього.
+   *
+   * Склад у правці міняють — і доти список періодів лишався від
+   * попереднього: Гуртівні пропонувалось ЦУМівське 17:00-20:00, якого
+   * вона не возить. Віддаємо всі одразу, щоб перелік мінявся разом із
+   * вибором і без другого запиту.
+   */
+  const byWarehouse: Record<string, string[]> = {}
+  for (const k of new Set([...Object.keys(hours), ...Object.keys(periods)])) {
+    byWarehouse[k] = windowsFrom(labelsFor(hours, periods, k)).map(s => s.label)
+  }
+
+  return NextResponse.json({ order, items: items ?? [], slots, slotsByWarehouse: byWarehouse })
 }
 
 /**

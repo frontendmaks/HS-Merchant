@@ -93,14 +93,31 @@ export async function POST(req: NextRequest) {
   /* Звіряємо з вікнами того складу, який стоїть у замовленні: у Гуртівні
      вечір інший, і спільна трійка відмовляла в періоді, що насправді ще
      відкритий */
+  const windows = windowsFrom(labelsFor(hours, periods, body.warehouse))
   const slotNow = slotsForDate(
-    date, buffer, new Date(),
-    windowsFrom(labelsFor(hours, periods, body.warehouse)),
-    acceptUntilFor(periods, body.warehouse),
+    date, buffer, new Date(), windows, acceptUntilFor(periods, body.warehouse),
   ).find(s => s.label === slot)
-  if (!slotNow?.available) {
+
+  /*
+   * «Немає такого вікна» і «вікно зачинилось» — різні відмови.
+   *
+   * Доти обидві казали «уже недоступний», і оператор о 13:46 читав це
+   * про вечірній період, до якого ще три години. Насправді вікна не
+   * було в складу зовсім: він змінив склад на Гуртівню, а період лишився
+   * ЦУМівський. Кажемо, чого саме бракує, і чим його замінити.
+   */
+  if (!slotNow) {
     return NextResponse.json(
-      { error: `Період ${slot} уже недоступний${slotNow?.reason ? ` — ${slotNow.reason}` : ''}` },
+      {
+        error: `Склад «${body.warehouse.trim()}» не возить у період ${slot}`
+          + ` — у нього ${windows.map(w => w.label).join(', ')}`,
+      },
+      { status: 409 },
+    )
+  }
+  if (!slotNow.available) {
+    return NextResponse.json(
+      { error: `Період ${slot} уже недоступний${slotNow.reason ? ` — ${slotNow.reason}` : ''}` },
       { status: 409 },
     )
   }

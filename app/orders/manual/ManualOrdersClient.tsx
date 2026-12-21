@@ -301,7 +301,17 @@ function NewOrder({ warehouses, zones, initial, onClose, onCreated }: {
       const r = await fetch('/api/orders/manual/resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: addr, date: when, warehouse: wh || null }),
+        /*
+         * Кажемо не лише «який склад», а й «чи обрала його людина».
+         *
+         * Без цього відповідь приходила з вікнами складу за адресою,
+         * хоч замовлення поїхало б з обраного: оператор бачив ЦУМівські
+         * 17:00-20:00, натискав — і приймання відмовляло, бо звіряло
+         * вже з Гуртівнею, яка возить 14:00-18:00 і 18:00-20:00.
+         */
+        body: JSON.stringify({
+          address: addr, date: when, warehouse: wh || null, pinned: warehousePinned,
+        }),
       })
       const d = await r.json()
       setSlots(d.slots ?? [])

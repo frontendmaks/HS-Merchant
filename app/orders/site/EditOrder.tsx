@@ -29,7 +29,15 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
   const [date, setDate] = useState('')
   const [slot, setSlot] = useState('')
   /* Вікна доставки цього складу — їх віддає сервер разом із замовленням */
+  /* Ключ складу — той самий, що в налаштуваннях: без зайвих пробілів і
+     в нижньому регістрі. Тримаємо його тут, а не тягнемо з бібліотеки
+     періодів: вона ходить у базу службовим ключем, і в браузері їй не місце */
+  const periodKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
+
   const [slotOptions, setSlotOptions] = useState<string[]>(SLOTS.map(s => s.label))
+  /** Вікна кожного складу: ключ — назва в нижньому регістрі, як у налаштуваннях */
+  const [slotsByWarehouse, setSlotsByWarehouse] =
+    useState<Record<string, string[]>>({})
   const [zone, setZone] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   /** Чи був рядок доставки в замовленні, коли ми його відкрили */
@@ -51,6 +59,9 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
       setDate(d.order.delivery_date ?? '')
       setSlot(d.order.delivery_slot ?? '')
       if (Array.isArray(d.slots) && d.slots.length) setSlotOptions(d.slots as string[])
+      if (d.slotsByWarehouse) {
+        setSlotsByWarehouse(d.slotsByWarehouse as Record<string, string[]>)
+      }
       setZone(d.order.delivery_zone ?? null)
 
       interface Item {
@@ -223,7 +234,21 @@ export default function EditOrder({ id, warehouses, onClose, me }: {
 
             <div>
               <label className="text-zinc-400 text-xs block mb-1">Склад замовлення</label>
-              <select value={warehouse} onChange={e => setWarehouse(e.target.value)} className={field}>
+              {/*
+                * Склад міняє й періоди: вікна в них різні, і список має
+                * іти за вибором. Інакше Гуртівні лишалось ЦУМівське
+                * 17:00-20:00, якого вона не возить.
+                */}
+              <select
+                value={warehouse}
+                onChange={e => {
+                  const next = e.target.value
+                  setWarehouse(next)
+                  const own = slotsByWarehouse[periodKey(next)]
+                  if (own?.length) setSlotOptions(own)
+                }}
+                className={field}
+              >
                 <option value="">— не визначено —</option>
                 {warehouses.map(w => <option key={w} value={w}>{w}</option>)}
               </select>
