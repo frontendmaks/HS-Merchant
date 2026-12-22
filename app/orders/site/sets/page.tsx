@@ -25,6 +25,7 @@ interface Row {
   id: string; external_id: string | null; bitrix_deal_id: number | null
   deal_title: string | null; customer_name: string | null; customer_phone: string | null
   address: string | null; total: number | null; status: string | null
+  warehouse: string | null; delivery_slot: string | null
   customer_comment: string | null; operator_comment: string | null; set_pieces: number | null
   call_status: CallStatus | null; called_at: string | null; called_by: string | null
   delivery_date: string | null; created_at: string
@@ -80,7 +81,10 @@ export default async function SetsPage({
   const list = SET_LISTS.find(l => l.key === set) ?? SET_LISTS[0]
 
   const service = createServiceClient()
-  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, customer_comment, operator_comment, set_pieces, call_status, called_at, called_by, delivery_date, created_at'
+  /* Склади на вибір — ті самі, що й у правці замовлення: з карти зон */
+  const { data: zones } = await service.from('delivery_zones').select('warehouse')
+  const warehouses = [...new Set((zones ?? []).map(z => z.warehouse as string))].sort()
+  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, warehouse, delivery_slot, customer_comment, operator_comment, set_pieces, call_status, called_at, called_by, delivery_date, created_at'
   const lists = await Promise.all(SET_LISTS.map(async l => {
     const { data } = await service.from('orders')
       .select(COLS)
@@ -111,8 +115,8 @@ export default async function SetsPage({
       <div>
         <h1 className="text-xl sm:text-2xl font-bold">Сети з сайту</h1>
         <p className="text-zinc-400 text-sm mt-0.5">
-          Заявки на {list.product}. Подзвоніть клієнту, домовтеся про день — і після
-          підтвердження сет піде в загальну чергу цього дня.
+          Заявки на {list.product}. Подзвоніть клієнту, домовтеся про день, період і склад —
+          і після підтвердження сет піде в загальну чергу цього дня, як звичайне замовлення.
         </p>
       </div>
 
@@ -213,7 +217,9 @@ export default async function SetsPage({
                     {o.customer_comment || '—'}
                   </td>
                   <td className="px-3 py-2">
-                    <CallActions id={o.id} status={o.call_status} readOnly={readOnly} minDate={tomorrow} />
+                    <CallActions id={o.id} status={o.call_status} readOnly={readOnly}
+                      minDate={tomorrow} address={o.address} warehouse={o.warehouse}
+                      warehouses={warehouses} date={o.delivery_date} slot={o.delivery_slot} />
                     {o.call_status === 'confirmed' && (
                       <span className="block text-zinc-400 text-xs mt-1">везти {shortDay(o.delivery_date)}</span>
                     )}
