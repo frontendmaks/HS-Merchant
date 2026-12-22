@@ -11,9 +11,9 @@ const money = (n: number) =>
  * Кількість сетів у заявці — з можливістю виправити.
  *
  * Про кількість домовляються в розмові, вже після того, як сайт прийняв
- * заявку: «на сайті один, а треба три». Виправляти це в Бітріксі нема де
- * (позицій у такій угоді немає), тож правимо тут — двома кнопками, не
+ * заявку: «на сайті один, а треба три». Правимо двома кнопками, не
  * відкриваючи жодної картки, бо оператор робить це з телефоном біля вуха.
+ * Звідси число йде в угоду рядком товару — див. `lib/set-items.ts`.
  */
 export default function SetPieces({ id, pieces, amount, price, edited, readOnly }: {
   id: string
@@ -48,7 +48,7 @@ export default function SetPieces({ id, pieces, amount, price, edited, readOnly 
       })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setValue(before); setError(d.error || 'Не вдалося зберегти'); return }
-      if (!d.bitrix) setWarn('у Бітріксі сума лишилась старою')
+      if (!d.bitrix) setWarn('в угоді позиція не оновилась')
       router.refresh()
     } catch {
       setValue(before)
