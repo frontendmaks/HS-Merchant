@@ -1,42 +1,155 @@
 /**
- * Позиція сету в замовленні — щоб складу було що збирати й пробивати.
+ * Сет як позиція — в угоді й у замовленні.
  *
  * Сет приходить із сайту заявкою без жодної позиції: у Бітріксі це
  * угода «Передзамовлення <ім'я> - Різдвяний сет», і товару в ній немає
- * зовсім. Поки заявку обдзвонюють, це нікому не заважає — але щойно
- * оператор ставить її на комплектацію, у чат складу йде бланк, а в
- * бланку порожня таблиця: ні що брати, ні скільки, ні за чим шукати
- * сет у 1С.
+ * зовсім. Звідси тягнеться все інше:
  *
- * Тому перед бланком замовленню дописується один рядок — сам сет,
- * товаром із 1С. Кількість — та, про яку домовився оператор, ціна —
- * прайсова: у полі суми угоди здебільшого нуль, бо через API цю
- * воронку Бітрікс не рахує.
+ * · бланк на склад виходить із порожньою таблицею — ні що брати, ні
+ *   скільки, ні за яким кодом пробивати;
+ * · сума в угоді порожня, а на першій же нашій правці Бітрікс
+ *   перераховує її з товарів, яких немає, і ставить нуль. Так сума
+ *   зникла в шістдесяти чотирьох заявках, а разом із нею — єдиний
+ *   слід того, скільки сетів замовили;
+ * · 1С не бачить номенклатури, тож комплектації нема чого пробити.
  *
- * Рядок наш, не сайтів: `source: 'manual'`. Синхронізація з Бітріксом
- * щоразу переписує позиції з угоди й видаляє свої — `source: 'site'`, —
- * а в угоді позицій немає, тож сайтовий рядок зникав би на першому ж
- * проході.
+ * Лікується одним: угода дістає справжній рядок товару — той самий
+ * сет із 1С, кількістю, про яку домовився оператор. Тоді Бітрікс сам
+ * рахує суму, синхронізація сама приносить позицію в замовлення, а
+ * склад бачить її в бланку з кодом 1С.
+ *
+ * Запис OPPORTUNITY тут не працює: Бітрікс відповідає «готово» й лишає
+ * старе число. Рахує він лише з рядків товарів — тому їх і пишемо.
  */
+import { bitrix } from '@/lib/bitrix'
 import { createServiceClient } from '@/lib/supabase/service'
 import { SET_CODE_1C, SET_PRICE, setPieces, setProductOf } from '@/lib/order-sets'
 
 type Service = ReturnType<typeof createServiceClient>
 
+export interface SetCard {
+  /** Наш товар із каталогу — той, що прийшов з 1С */
+  id: string
+  name: string
+  external_id: string | null
+  unit: string
+  /** Номер того самого товару в каталозі Бітрікса */
+  bitrixId: number
+  price: number
+}
+
 /**
- * Дописує позицію сету, якщо її ще немає.
+ * Картка сету — наша й бітріксова, зведені кодом 1С.
+ *
+ * У каталозі «Різдвяний сет» не один: є заведений руками для сайту й є
+ * той, що приїхав номенклатурою. Беремо другий — лише в нього є код,
+ * за яким сет пробивають. У Бітріксі той самий товар упізнаємо за
+ * XML_ID: туди 1С кладе свій uid.
+ */
+export async function setCard(
+  service: Service, product: string,
+): Promise<{ card?: SetCard; error?: string }> {
+  const code = SET_CODE_1C[product]
+  if (!code) return { error: `«${product}» не є сетом` }
+
+  const { data: found } = await service.from('products')
+    .select('id, name, external_id, unit, uid_1c')
+    .eq('code_1c', code).not('uid_1c', 'is', null).limit(1)
+
+  const ours = (found ?? [])[0] as {
+    id: string; name: string | null; external_id: string | null
+    unit: string | null; uid_1c: string | null
+  } | undefined
+
+  if (!ours) return { error: `У каталозі немає «${product}» з кодом 1С ${code}` }
+
+  const list = await bitrix<{ ID: string | number }[]>('crm.product.list', {
+    filter: { XML_ID: ours.uid_1c }, select: ['ID'],
+  }).catch(() => null)
+
+  const bitrixId = Number(list?.[0]?.ID ?? 0)
+  if (!bitrixId) return { error: `У каталозі Бітрікса немає «${product}» (XML_ID ${ours.uid_1c})` }
+
+  return {
+    card: {
+      id: ours.id, name: ours.name || product, external_id: ours.external_id,
+      unit: ours.unit || 'шт', bitrixId, price: SET_PRICE[product] ?? 0,
+    },
+  }
+}
+
+/**
+ * Ставить в угоду рівно один рядок — сет у домовленій кількості.
+ *
+ * Разом із ним знімаємо ручний режим суми: доти Бітрікс тримав у полі
+ * нуль, поставлений ним же, і жодні товари його не зрушували.
+ */
+export async function putSetRow(
+  dealId: number, card: SetCard, pieces: number,
+): Promise<void> {
+  await bitrix('crm.deal.productrows.set', {
+    id: dealId,
+    rows: [{ PRODUCT_ID: card.bitrixId, PRICE: card.price, QUANTITY: pieces }],
+  })
+  await bitrix('crm.deal.update', {
+    id: dealId, fields: { IS_MANUAL_OPPORTUNITY: 'N' },
+  })
+}
+
+/** Заявка на сет — із назви угоди, суми й домовленої кількості */
+type SetRow = {
+  deal_title?: string | null
+  total?: number | null
+  set_pieces?: number | null
+  bitrix_deal_id?: number | null
+}
+
+/**
+ * Кількість сетів — в угоду, а звідти в суму.
+ *
+ * Викликається звідусіль, де кількість стає відомою: підтвердження
+ * дзвінка, правка «скільки сетів», відправка на комплектацію.
+ */
+export async function pushSetToDeal(
+  service: Service, order: SetRow, pieces: number,
+): Promise<{ card?: SetCard; error?: string }> {
+  const product = setProductOf(order.deal_title)
+  if (!product) return { error: 'Це замовлення не є заявкою на сет' }
+
+  const { card, error } = await setCard(service, product)
+  if (!card) return { error }
+
+  if (order.bitrix_deal_id) {
+    try {
+      await putSetRow(Number(order.bitrix_deal_id), card, pieces)
+    } catch (e) {
+      return { card, error: `Бітрікс не прийняв позицію: ${e instanceof Error ? e.message : e}` }
+    }
+  }
+  return { card }
+}
+
+/**
+ * Позиція сету в замовленні — перед тим, як бланк піде на склад.
  *
  * Не сет або вже з позиціями — не робимо нічого: оператор міг зібрати
- * замовлення руками, і переписувати його зібране ми не маємо права.
+ * замовлення руками, і переписувати зібране ми не маємо права.
+ *
+ * Рядок пишеться сайтовим (`source: 'site'`), якщо позиція стала в
+ * угоді: наступна синхронізація замінить його тим самим рядком з
+ * Бітрікса, а не додасть другий. Коли ж угода позиції не прийняла,
+ * пишемо своїм (`manual`) — такі синхронізація не чіпає, і бланк не
+ * спорожніє на першому ж проході.
  */
 export async function ensureSetItem(
   service: Service,
   orderId: string,
 ): Promise<{ error?: string }> {
   const { data: order } = await service.from('orders')
-    .select('deal_title, total, set_pieces').eq('id', orderId).maybeSingle()
+    .select('deal_title, total, set_pieces, bitrix_deal_id').eq('id', orderId).maybeSingle()
 
-  const product = setProductOf(order?.deal_title as string | null)
+  const row = (order ?? {}) as SetRow
+  const product = setProductOf(row.deal_title)
   if (!order || !product) return {}
 
   const { count } = await service.from('order_items')
@@ -44,38 +157,26 @@ export async function ensureSetItem(
     .eq('order_id', orderId).eq('removed', false)
   if (count) return {}
 
-  const code = SET_CODE_1C[product]
-  /* Беремо картку саме з 1С: у каталозі є й заведена руками, але в неї
-     немає коду, і пробити по ній сет на касі не вийде */
-  const { data: found } = await service.from('products')
-    .select('id, name, external_id, unit')
-    .eq('code_1c', code).not('uid_1c', 'is', null).limit(1)
+  const pieces = setPieces(row)
+  const { card, error } = await pushSetToDeal(service, row, pieces)
+  if (!card) return { error: `${error} — бланк пішов би без позиції` }
+  if (error) console.error('set row to deal failed:', error)
 
-  const card = (found ?? [])[0] as
-    { id: string; name: string | null; external_id: string | null; unit: string | null } | undefined
-
-  if (!card) {
-    return { error: `У каталозі немає «${product}» з кодом 1С ${code} — бланк пішов би без позиції` }
-  }
-
-  const pieces = setPieces(order as { total?: number | null; set_pieces?: number | null })
-  const price = SET_PRICE[product] ?? 0
-
-  const { error } = await service.from('order_items').insert({
+  const { error: insertError } = await service.from('order_items').insert({
     order_id: orderId,
     position: 0,
-    source: 'manual',
+    source: error ? 'manual' : 'site',
     product_id: card.id,
     product_external_id: card.external_id,
-    title: card.name || product,
-    unit: card.unit || 'шт',
+    title: card.name,
+    unit: card.unit,
     unit_weight: 0,
-    price_per_unit: price,
+    price_per_unit: card.price,
     ordered_qty: pieces,
-    ordered_total: pieces * price,
+    ordered_total: pieces * card.price,
     removed: false,
   })
 
-  if (error) return { error: `Не вдалося дописати позицію сету: ${error.message}` }
+  if (insertError) return { error: `Не вдалося дописати позицію сету: ${insertError.message}` }
   return {}
 }

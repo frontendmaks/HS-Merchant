@@ -5,16 +5,18 @@
  * («вирішили брати три»). Позицій у такій угоді немає зовсім, тож
  * кількість нема де правити: єдиний слід — сума угоди, а її Бітрікс у
  * цій воронці через API не міняє (відповідає «готово» й лишає старе
- * число). Тому домовлене тримаємо в себе, а в угоду суму лише
- * пробуємо записати й чесно кажемо, якщо вона там не змінилась:
- * менеджер у CRM має знати, що число застаріло.
+ * число, бо рахує суму з товарів).
+ *
+ * Тому домовлене тримаємо в себе, а в угоду ставимо сам сет рядком
+ * товару: тоді й сума рахується правильно, і 1С бачить номенклатуру.
+ * Якщо рядок не став, кажемо про це вголос — менеджер у CRM має знати,
+ * що число застаріло.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { currentActor, logOrderEvent } from '@/lib/order-events'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
-import { bitrix } from '@/lib/bitrix'
 import { getCurrentRole } from '@/lib/getRole'
 import { MAX_SET_PIECES, SET_PRICE, setProductOf } from '@/lib/order-sets'
 
@@ -56,30 +58,21 @@ export async function POST(
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   /*
-   * Сума в угоді — спроба, а не умова. Вона може не записатись, і це не
-   * привід не зберегти домовлене: везти все одно будемо стільки, скільки
-   * сказав клієнт. Тому звіряємо результат і повертаємо його в підказку.
+   * В угоду йде не сума, а сам сет рядком товару.
+   *
+   * Писати OPPORTUNITY марно: Бітрікс відповідає «готово» й лишає старе
+   * число, бо рахує суму з товарів. Поставивши рядок, ми даємо йому те,
+   * з чого рахувати, — і заразом номенклатуру для 1С та позицію для
+   * бланка на склад.
    */
-  let inBitrix = false
-  if (order.bitrix_deal_id) {
-    try {
-      await bitrix('crm.deal.update', {
-        id: Number(order.bitrix_deal_id),
-        fields: { OPPORTUNITY: amount },
-      })
-      const after = await bitrix<{ OPPORTUNITY?: string }>('crm.deal.get', {
-        ID: Number(order.bitrix_deal_id),
-      })
-      inBitrix = Math.round(Number(after?.OPPORTUNITY ?? 0)) === Math.round(amount)
-    } catch {
-      inBitrix = false
-    }
-  }
+  const { pushSetToDeal } = await import('@/lib/set-items')
+  const pushed = await pushSetToDeal(service, { ...order, set_pieces: pieces }, pieces)
+  const inBitrix = !!order.bitrix_deal_id && !pushed.error
 
   await logOrderEvent(service, id, 'set_pieces', {
     old: String(order.set_pieces ?? ''),
     new: String(pieces),
-    details: { amount, bitrix: inBitrix },
+    details: { amount, bitrix: inBitrix, error: pushed.error ?? null },
   }, actor)
   await broadcastOrderChange(id, 'status')
 
