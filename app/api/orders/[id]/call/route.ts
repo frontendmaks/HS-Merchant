@@ -2,12 +2,15 @@
  * Результат дзвінка по сету з сайту.
  *
  * «Не додзвонились» — лише помітка, замовлення лишається в списку сетів.
- * «Підтверджено» — разом із днем, періодом і складом, про які
- * домовились: усе троє йде і в Мерчант, і в угоду, а сет повертається в
- * загальну чергу, де його оглянуть, дадуть номер ящика й відправлять на
- * склад, як звичайне замовлення. Без дати підтвердження не приймаємо:
- * інакше огляд узяв би заглушку форми сайту («завтра») за справжній
- * день. Без періоду й складу — теж: картка в Трелло саме по них
+ * «Підтверджено» — разом із днем, про який домовились: дата йде і в
+ * Мерчант, і в угоду, а сет повертається в загальну чергу, де його
+ * оглянуть, дадуть номер ящика й відправлять на склад, як звичайне
+ * замовлення. Без дати підтвердження не приймаємо: інакше огляд узяв би
+ * заглушку форми сайту («завтра») за справжній день.
+ *
+ * Період і склад беремо, коли вони вже відомі: склад виходить з адреси
+ * сам, а годину оператор проставляє потім, окремим дзвінком. Без них
+ * картка просто чекає в «Нових замовленнях» — саме по них вона
  * знаходить свою комплектацію, а бланк — чат складу.
  * «Відмова» — замовлення й угода скасовуються.
  */
@@ -103,33 +106,37 @@ export async function POST(
       }
     }
 
-    if (!warehouse) {
-      return NextResponse.json(
-        { error: 'Не вдалося визначити склад за адресою — оберіть його зі списку' },
-        { status: 400 },
-      )
+    if (warehouse) {
+      patch.warehouse = warehouse
+      /* Обраний людиною склад більше не перебиваємо картою — див. `warehouseInPlay` */
+      if (chosen) patch.warehouse_pinned = true
+      deal[FIELD.warehouse] = WAREHOUSE_ID[warehouse] ?? ''
     }
 
-    const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
-    const windows = windowsFrom(labelsFor(hours, periods, warehouse))
+    /*
+     * Період — коли він уже відомий, і не раніше.
+     *
+     * Про день домовляються в першій же розмові, а про годину — потім,
+     * ближче до дня доставки, окремим дзвінком. Вимагати період одразу
+     * означало б не дати підтвердити заявку, у якій усе інше вже
+     * з'ясовано. Доти картка чекає в «Нових замовленнях»: без періоду
+     * їй однаково нема в якому рядку комплектації стати.
+     */
     const slot = (body.slot ?? '').trim()
+    if (slot) {
+      const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
+      const windows = windowsFrom(labelsFor(hours, periods, warehouse))
 
-    if (!windows.some(w => w.label === slot)) {
-      return NextResponse.json({
-        error: slot
-          ? `Склад «${warehouse}» не возить у період ${slot}`
-            + ` — у нього ${windows.map(w => w.label).join(', ')}`
-          : 'Вкажіть період доставки, про який домовились',
-      }, { status: 400 })
+      if (!windows.some(w => w.label === slot)) {
+        return NextResponse.json({
+          error: `Склад «${warehouse ?? '—'}» не возить у період ${slot}`
+            + ` — у нього ${windows.map(w => w.label).join(', ')}`,
+        }, { status: 400 })
+      }
+
+      patch.delivery_slot = slot
+      deal[FIELD.deliverySlot] = await slotId(slot)
     }
-
-    patch.warehouse = warehouse
-    patch.delivery_slot = slot
-    /* Обраний людиною склад більше не перебиваємо картою — див. `warehouseInPlay` */
-    if (chosen) patch.warehouse_pinned = true
-
-    deal[FIELD.warehouse] = WAREHOUSE_ID[warehouse] ?? ''
-    deal[FIELD.deliverySlot] = await slotId(slot)
   }
 
   if (status === 'declined') {

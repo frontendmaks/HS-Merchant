@@ -7,11 +7,13 @@ import { CALL_LABEL, type CallStatus } from '@/lib/order-sets'
 /**
  * Що вийшло з дзвінка — трьома кнопками.
  *
- * Підтвердження просить день, період і склад. Усе троє з'ясовують тим
- * самим дзвінком, і без них сет лишається заявкою: картка в Трелло не
- * знає, у чию комплектацію їхати, бланк — у чий чат, а в угоді стоїть
- * порожнє вікно доставки. Питати про це пізніше означало б дзвонити
- * клієнту вдруге.
+ * Підтвердження просить день — без нього сет не може піти на склад.
+ * Період і склад тут же поруч, але не обов'язкові: про годину
+ * домовляються потім, окремим дзвінком ближче до дня доставки, і
+ * вимагати її одразу означало б не дати підтвердити заявку, у якій усе
+ * інше вже з'ясовано. Доки періоду немає, картка чекає в «Нових
+ * замовленнях»: саме по ньому й по складу вона знаходить свою
+ * комплектацію, а бланк — чат складу.
  */
 export default function CallActions({
   id, status, readOnly, minDate, address, warehouse, warehouses, date: planned, slot: plannedSlot,
@@ -124,7 +126,9 @@ export default function CallActions({
         </select>
         {note && <span className="text-zinc-500 text-xs">{note}</span>}
 
-        <label className="text-zinc-400 text-xs">Період доставки</label>
+        <label className="text-zinc-400 text-xs">
+          Період доставки <span className="text-zinc-600">— можна пізніше</span>
+        </label>
         <select value={slot} onChange={e => setSlot(e.target.value)}
           className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1.5 text-sm text-white">
           <option value="">— оберіть період —</option>
@@ -132,7 +136,7 @@ export default function CallActions({
         </select>
 
         <div className="flex gap-2">
-          <button disabled={busy || !date || !slot || !place} onClick={() => send('confirmed')}
+          <button disabled={busy || !date} onClick={() => send('confirmed')}
             className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs
                        font-semibold rounded-lg px-3 py-1.5">
             {status === 'confirmed' ? 'Зберегти' : 'Підтвердити'}
