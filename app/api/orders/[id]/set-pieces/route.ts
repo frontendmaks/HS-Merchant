@@ -58,15 +58,16 @@ export async function POST(
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   /*
-   * В угоду йде не сума, а сам сет рядком товару.
+   * В угоду — не сума, а сам сет рядком товару; і в замовлення теж.
    *
    * Писати OPPORTUNITY марно: Бітрікс відповідає «готово» й лишає старе
    * число, бо рахує суму з товарів. Поставивши рядок, ми даємо йому те,
-   * з чого рахувати, — і заразом номенклатуру для 1С та позицію для
-   * бланка на склад.
+   * з чого рахувати, — і заразом номенклатуру для 1С. Позиція
+   * замовлення оновлюється разом із ним: бланк друкують з неї, і
+   * кількість у ньому має бути та сама, про яку домовились.
    */
-  const { pushSetToDeal } = await import('@/lib/set-items')
-  const pushed = await pushSetToDeal(service, { ...order, set_pieces: pieces }, pieces)
+  const { ensureSetItem } = await import('@/lib/set-items')
+  const pushed = await ensureSetItem(service, id, { pieces })
   const inBitrix = !!order.bitrix_deal_id && !pushed.error
 
   await logOrderEvent(service, id, 'set_pieces', {

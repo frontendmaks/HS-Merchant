@@ -130,42 +130,41 @@ export async function pushSetToDeal(
 }
 
 /**
- * Позиція сету в замовленні — перед тим, як бланк піде на склад.
+ * Позиція сету в самому замовленні — щоб бланк не був порожнім.
  *
- * Не сет або вже з позиціями — не робимо нічого: оператор міг зібрати
- * замовлення руками, і переписувати зібране ми не маємо права.
+ * Бланк читає позиції замовлення, а не угоду, тож поки рядка немає,
+ * друкується аркуш із порожньою таблицею й «Разом 0 ₴» — саме таким
+ * вийшов бланк BX-205956. Синхронізація принесла б рядок з угоди, але
+ * аж наступним проходом, а бланк потрібен тієї ж миті.
  *
- * Рядок пишеться сайтовим (`source: 'site'`), якщо позиція стала в
+ * Рядок пишеться сайтовим (`source: 'site'`), якщо позиція стала і в
  * угоді: наступна синхронізація замінить його тим самим рядком з
  * Бітрікса, а не додасть другий. Коли ж угода позиції не прийняла,
  * пишемо своїм (`manual`) — такі синхронізація не чіпає, і бланк не
  * спорожніє на першому ж проході.
+ *
+ * Зібраного руками не чіпаємо: якщо в замовленні вже є інші позиції,
+ * його складав оператор, і переписувати складене ми не маємо права.
  */
-export async function ensureSetItem(
+export async function writeSetItem(
   service: Service,
   orderId: string,
+  card: SetCard,
+  pieces: number,
+  inDeal: boolean,
 ): Promise<{ error?: string }> {
-  const { data: order } = await service.from('orders')
-    .select('deal_title, total, set_pieces, bitrix_deal_id').eq('id', orderId).maybeSingle()
-
-  const row = (order ?? {}) as SetRow
-  const product = setProductOf(row.deal_title)
-  if (!order || !product) return {}
-
-  const { count } = await service.from('order_items')
-    .select('id', { count: 'exact', head: true })
+  const { data: items } = await service.from('order_items')
+    .select('id, title, ordered_qty')
     .eq('order_id', orderId).eq('removed', false)
-  if (count) return {}
 
-  const pieces = setPieces(row)
-  const { card, error } = await pushSetToDeal(service, row, pieces)
-  if (!card) return { error: `${error} — бланк пішов би без позиції` }
-  if (error) console.error('set row to deal failed:', error)
+  const rows = (items ?? []) as { id: string; title: string | null; ordered_qty: number }[]
+  const mine = rows.filter(i => setProductOf(i.title))
 
-  const { error: insertError } = await service.from('order_items').insert({
-    order_id: orderId,
-    position: 0,
-    source: error ? 'manual' : 'site',
+  /* Замовлення збирали руками — там своє, і воно головніше */
+  if (rows.length && rows.length !== mine.length) return {}
+
+  const line = {
+    source: inDeal ? 'site' : 'manual',
     product_id: card.id,
     product_external_id: card.external_id,
     title: card.name,
@@ -175,8 +174,41 @@ export async function ensureSetItem(
     ordered_qty: pieces,
     ordered_total: pieces * card.price,
     removed: false,
-  })
+  }
 
-  if (insertError) return { error: `Не вдалося дописати позицію сету: ${insertError.message}` }
-  return {}
+  /* Кількість могли щойно виправити — рядок має показувати домовлене */
+  const { error } = mine.length === 1
+    ? await service.from('order_items').update(line).eq('id', mine[0].id)
+    : mine.length
+      ? await service.from('order_items').delete().in('id', mine.map(i => i.id))
+        .then(() => service.from('order_items').insert({ order_id: orderId, position: 0, ...line }))
+      : await service.from('order_items').insert({ order_id: orderId, position: 0, ...line })
+
+  return error ? { error: `Не вдалося записати позицію сету: ${error.message}` } : {}
+}
+
+/**
+ * Позиція сету — і в угоді, і в замовленні.
+ *
+ * Одна дія на всі місця, де сет стає відомим: підтвердження дзвінка,
+ * правка кількості, відправка на комплектацію. Звідси рядок іде в
+ * угоду (для 1С і суми) і в замовлення (для бланка).
+ */
+export async function ensureSetItem(
+  service: Service,
+  orderId: string,
+  known?: { pieces?: number },
+): Promise<{ error?: string }> {
+  const { data: order } = await service.from('orders')
+    .select('deal_title, total, set_pieces, bitrix_deal_id').eq('id', orderId).maybeSingle()
+
+  const row = (order ?? {}) as SetRow
+  if (!order || !setProductOf(row.deal_title)) return {}
+
+  const pieces = known?.pieces ?? setPieces(row)
+  const { card, error } = await pushSetToDeal(service, row, pieces)
+  if (!card) return { error: `${error} — бланк лишився б без позиції` }
+  if (error) console.error('set row to deal failed:', error)
+
+  return writeSetItem(service, orderId, card, pieces, !error)
 }
