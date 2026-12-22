@@ -2,11 +2,13 @@
  * Результат дзвінка по сету з сайту.
  *
  * «Не додзвонились» — лише помітка, замовлення лишається в списку сетів.
- * «Підтверджено» — разом із днем, про який домовились: дата йде і в
- * Мерчант, і в угоду, а сет повертається в загальну чергу, де його
- * оглянуть, дадуть номер ящика й відправлять на склад, як звичайне
- * замовлення. Без дати підтвердження не приймаємо: інакше огляд узяв би
- * заглушку форми сайту («завтра») за справжній день.
+ * «Підтверджено» — разом із днем, періодом і складом, про які
+ * домовились: усе троє йде і в Мерчант, і в угоду, а сет повертається в
+ * загальну чергу, де його оглянуть, дадуть номер ящика й відправлять на
+ * склад, як звичайне замовлення. Без дати підтвердження не приймаємо:
+ * інакше огляд узяв би заглушку форми сайту («завтра») за справжній
+ * день. Без періоду й складу — теж: картка в Трелло саме по них
+ * знаходить свою комплектацію, а бланк — чат складу.
  * «Відмова» — замовлення й угода скасовуються.
  */
 
@@ -14,7 +16,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { currentActor, logOrderEvent } from '@/lib/order-events'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
-import { FIELD, updateDealChecked } from '@/lib/bitrix-deal'
+import { FIELD, WAREHOUSE_ID, updateDealChecked } from '@/lib/bitrix-deal'
+import { slotId } from '@/lib/bitrix-slots'
+import { windowsFrom } from '@/lib/delivery-slots'
+import { loadShopHours } from '@/lib/shop-hours'
+import { loadPeriods, labelsFor } from '@/lib/delivery-periods'
+import { resolveAddress } from '@/lib/delivery-zones'
 import { stageId } from '@/lib/bitrix-stages'
 import { getCurrentRole } from '@/lib/getRole'
 import { setPieces, type CallStatus } from '@/lib/order-sets'
@@ -32,7 +39,9 @@ export async function POST(
     return NextResponse.json({ error: 'Лише перегляд' }, { status: 403 })
   }
 
-  const body = (await req.json().catch(() => ({}))) as { status?: string | null; date?: string }
+  const body = (await req.json().catch(() => ({}))) as {
+    status?: string | null; date?: string; slot?: string; warehouse?: string | null
+  }
   const status = body.status ?? null
   if (status !== null && !STATUSES.includes(status as CallStatus)) {
     return NextResponse.json({ error: 'Невідомий результат дзвінка' }, { status: 400 })
@@ -40,7 +49,7 @@ export async function POST(
 
   const service = createServiceClient()
   const { data: order } = await service.from('orders')
-    .select('id, bitrix_deal_id, call_status, delivery_date, status, deal_title, total, set_pieces')
+    .select('id, bitrix_deal_id, call_status, delivery_date, delivery_slot, warehouse, address, status, deal_title, total, set_pieces')
     .eq('id', id).single()
   if (!order) return NextResponse.json({ error: 'Замовлення не знайдено' }, { status: 404 })
 
@@ -71,6 +80,56 @@ export async function POST(
     patch.auto_done_at = null
     patch.auto_problem = null
     deal[FIELD.deliveryDate] = `${date}T03:00:00+03:00`
+
+    /*
+     * Разом із днем — склад і період.
+     *
+     * Без них сет лишається заявкою, а не замовленням: картка в Трелло
+     * не має куди поїхати (розкладає її `spreadToPicking`, і вона бере
+     * саме склад і період), бланк не знає, у чий чат іти, а в угоді
+     * стоїть порожнє вікно. Про них домовляються тим самим дзвінком,
+     * що й про день, тож і питаємо все разом.
+     */
+    const chosen = (body.warehouse ?? '').trim() || null
+    let warehouse = chosen || (order.warehouse as string | null) || null
+
+    /* Складу не назвали — беремо той, що виходить за адресою */
+    if (!warehouse && order.address) {
+      try {
+        const zone = await resolveAddress(service, order.address as string, date)
+        warehouse = zone.warehouse ?? null
+      } catch {
+        /* Мовчання довідника адрес — не привід не підтвердити: склад оберуть руками */
+      }
+    }
+
+    if (!warehouse) {
+      return NextResponse.json(
+        { error: 'Не вдалося визначити склад за адресою — оберіть його зі списку' },
+        { status: 400 },
+      )
+    }
+
+    const [hours, periods] = await Promise.all([loadShopHours(service), loadPeriods(service)])
+    const windows = windowsFrom(labelsFor(hours, periods, warehouse))
+    const slot = (body.slot ?? '').trim()
+
+    if (!windows.some(w => w.label === slot)) {
+      return NextResponse.json({
+        error: slot
+          ? `Склад «${warehouse}» не возить у період ${slot}`
+            + ` — у нього ${windows.map(w => w.label).join(', ')}`
+          : 'Вкажіть період доставки, про який домовились',
+      }, { status: 400 })
+    }
+
+    patch.warehouse = warehouse
+    patch.delivery_slot = slot
+    /* Обраний людиною склад більше не перебиваємо картою — див. `warehouseInPlay` */
+    if (chosen) patch.warehouse_pinned = true
+
+    deal[FIELD.warehouse] = WAREHOUSE_ID[warehouse] ?? ''
+    deal[FIELD.deliverySlot] = await slotId(slot)
   }
 
   if (status === 'declined') {
@@ -109,7 +168,11 @@ export async function POST(
   }
 
   await logOrderEvent(service, id, 'set_call',
-    { old: order.call_status, new: status, details: { date: patch.delivery_date ?? null } }, actor)
+    { old: order.call_status, new: status, details: {
+      date: patch.delivery_date ?? null,
+      slot: patch.delivery_slot ?? null,
+      warehouse: patch.warehouse ?? null,
+    } }, actor)
   await broadcastOrderChange(id, 'status')
 
   return NextResponse.json({ success: true, warning: dealWarning })
