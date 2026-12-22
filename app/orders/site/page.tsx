@@ -17,7 +17,7 @@ import EditButton from './EditButton'
 import MergePreorders from './MergePreorders'
 import DeleteButton from './DeleteButton'
 import OperatorNote from '../OperatorNote'
-import { heldAsSet, NOT_HELD_SET_FILTER } from '@/lib/order-sets'
+import { ANY_SET_FILTER, NOT_HELD_SET_FILTER, isSetOrder, setAmount, setPieces } from '@/lib/order-sets'
 import { hasFastDelivery } from '@/lib/delivery-fee'
 import { isPickup, PICKUP_POINT } from '@/lib/order-pickup'
 
@@ -61,6 +61,8 @@ interface Row {
   /** Назва угоди — за нею впізнаємо сети */
   deal_title: string | null
   call_status: string | null
+  /** Скільки сетів у заявці, якщо оператор уточнив це в розмові */
+  set_pieces: number | null
   /** Оцінка клієнта, якщо він її лишив */
   review?: { rating: number; comment: string | null }[] | null
 }
@@ -148,6 +150,22 @@ const FUNNEL: { key: string; label: string; match: (o: Row) => boolean }[] = [
     match: o => o.status === PREORDER && !isNp(o) && !isFast(o),
   },
   {
+    /**
+     * Сети — своя черга від початку до кінця.
+     *
+     * Заявка на сет не схожа на замовлення дня нічим: позицій у ній
+     * немає, день з клієнтом домовляє оператор, а везуть їх усі в один
+     * вечір. Поки підтверджені сети ставали в чергу свого дня, вони
+     * розбавляли її шістдесятьма рядками без товарів — і складу було
+     * незрозуміло, що з них збирати.
+     *
+     * Тут вони всі: і ті, кого ще обдзвонюють, і сплановані, і вже
+     * зібрані. День у рядку видно, і він не залежить від дня на
+     * екрані — сети планують наперед, на Святвечір і Новий рік.
+     */
+    key: 'sets', label: '🎄 Сети', match: isSetOrder,
+  },
+  {
     key: 'picking', label: 'Комплектується',
     match: o => (o.status === PICKING || o.status === PACKED) && !isNp(o) && !isFast(o),
   },
@@ -230,7 +248,7 @@ export default async function SiteOrdersPage({
 
   const supabase = createServiceClient()
 
-  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, moved_to_order_id, customer_comment, operator_comment, shipping, deal_title, items, call_status, review:order_reviews(rating, comment)'
+  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, moved_to_order_id, customer_comment, operator_comment, shipping, deal_title, items, call_status, set_pieces, review:order_reviews(rating, comment)'
 
   const pager = <T,>(q: unknown) => q as unknown as {
     range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
@@ -244,7 +262,7 @@ export default async function SiteOrdersPage({
    * фільтра коштувало семи подорожей до бази поспіль — і саме це було
    * видно як затримку.
    */
-  const [lastSync, queuedRes, nowCheckingRes, zonesRes, dated, undated, dayless] =
+  const [lastSync, queuedRes, nowCheckingRes, zonesRes, dated, undated, dayless, setRows] =
     await Promise.all([
     lastCronRun(supabase, 'bitrix-sync'),
 
@@ -327,6 +345,24 @@ export default async function SiteOrdersPage({
       .order('order_date', { ascending: false })
       .limit(500)
       .then(r => (r.data ?? []) as unknown as Row[]),
+
+    /*
+     * Сети — окремим запитом, бо вони не належать дню на екрані.
+     *
+     * Їх замовляють за тиждень-два наперед і везуть двома вечорами, а
+     * дивляться на них щодня: кого обдзвонити, кому проставити склад,
+     * що вже пішло на комплектацію. Прив'язати цю вкладку до дня
+     * означало б щоразу згадувати, якого числа Святвечір.
+     *
+     * Спершу ті, кому дня ще не проставили: саме їх і треба планувати.
+     */
+    supabase.from('orders').select(COLUMNS)
+      .in('platform', [...SITE_PLATFORMS])
+      .or(ANY_SET_FILTER)
+      .order('delivery_date', { ascending: true, nullsFirst: true })
+      .order('created_at', { ascending: false })
+      .limit(1000)
+      .then(r => (r.data ?? []) as unknown as Row[]),
   ])
 
   const queued = queuedRes.count
@@ -335,14 +371,15 @@ export default async function SiteOrdersPage({
 
   const seenIds = new Set([...dated, ...undated].map(o => o.id))
   /*
-   * Непідтверджені сети живуть у своєму списку — «Сети».
+   * Сети живуть у своїй вкладці й у чергах дня не показуються.
    *
-   * Їхня дата — заглушка форми сайту, а не день доставки, тож у черзі
-   * дня вони лише плутали б: виглядали б замовленням на завтра, якого
-   * ніхто не погоджував.
+   * Доти так було лише з непідтвердженими: їхня дата — заглушка форми
+   * сайту, а не день доставки. Але й підтверджений сет у черзі дня
+   * лише заважає: він без позицій, зі своєю ціною й зі своїм вечором,
+   * і складу серед звичайних ящиків його не відрізнити.
    */
   const inScope = [...dated, ...undated,
-    ...dayless.filter(o => !seenIds.has(o.id))].filter(o => !heldAsSet(o))
+    ...dayless.filter(o => !seenIds.has(o.id))].filter(o => !isSetOrder(o))
 
   /*
    * Зріз дня: склад, період, джерело, пошук.
@@ -352,21 +389,26 @@ export default async function SiteOrdersPage({
    * тридцять — і незрозуміло, тридцять чого.
    */
   const needle = q.trim().toLowerCase()
-  const scoped = inScope.filter(o =>
+  const narrow = (o: Row) =>
     (!wh || o.warehouse === wh)
     && (!slot || o.delivery_slot === slot)
     && (!src || o.platform === src)
     && (!needle || [o.customer_name, o.customer_phone, o.address, o.external_id,
       o.bitrix_deal_id != null ? String(o.bitrix_deal_id) : null,
       o.manual_number != null ? `№${o.manual_number}` : null]
-      .some(v => (v ?? '').toLowerCase().includes(needle))))
+      .some(v => (v ?? '').toLowerCase().includes(needle)))
+
+  const scoped = inScope.filter(narrow)
+  /* Сети фільтруються так само — склад, пошук, — але не днем */
+  const scopedSets = setRows.filter(narrow)
 
   const tabs = FUNNEL.map(f => ({
-    key: f.key, label: f.label, count: scoped.filter(f.match).length,
+    key: f.key, label: f.label,
+    count: f.key === 'sets' ? scopedSets.length : scoped.filter(f.match).length,
   }))
 
   const matcher = FUNNEL.find(f => f.key === stage) ?? FUNNEL[0]
-  const orders = scoped.filter(matcher.match)
+  const orders = matcher.key === 'sets' ? scopedSets : scoped.filter(matcher.match)
   const pageCount = Math.max(1, Math.ceil(orders.length / 50))
   const page = Math.min(pageCount, Math.max(1, Number(pageParam) || 1))
   const visibleOrders = orders.slice((page - 1) * 50, page * 50)
@@ -469,6 +511,14 @@ export default async function SiteOrdersPage({
     return o.status !== 'Скасовано' && !!phone && !!o.delivery_date
       && (byPerson.get(`${o.delivery_date}|${phone}`) ?? 0) > 1
   }
+
+  /*
+   * Сума сету — з прайсу, а не з поля угоди.
+   *
+   * Бітрікс у цій воронці суму через API не рахує: у підтверджених
+   * заявках там нуль, і список показував «0 ₴» навпроти кожної.
+   */
+  const sumOf = (o: Row) => isSetOrder(o) ? setAmount(o) : Number(o.total ?? 0)
 
   const live = scoped.filter(o => o.status !== 'Скасовано')
   const summary = {
@@ -584,11 +634,23 @@ export default async function SiteOrdersPage({
           <h2 className="text-sm font-semibold text-zinc-300">
             {matcher.label} <span className="ml-1 text-zinc-500">({orders.length})</span>
             <span className="ml-2 text-zinc-600 font-normal">
-              {monthly
-                ? `за ${monthLabel}`
-                : `на ${date.split('-').reverse().slice(0, 2).join('.')}`}
-              {' · у роботі '}{active.length}
+              {/* Сети не належать дню на екрані — і підпис не має обіцяти,
+                  що це вибірка цього дня */}
+              {matcher.key === 'sets'
+                ? 'усі дні'
+                : monthly
+                  ? `за ${monthLabel}`
+                  : `на ${date.split('-').reverse().slice(0, 2).join('.')}`}
+              {matcher.key === 'sets'
+                ? ` · ${orders.reduce((n, o) => n + (o.status === 'Скасовано' ? 0 : setPieces(o)), 0)} сетів`
+                : ` · у роботі ${active.length}`}
             </span>
+            {matcher.key === 'sets' && (
+              <Link href="/orders/site/sets"
+                className="ml-3 text-red-400 hover:text-red-300 font-normal">
+                обдзвін →
+              </Link>
+            )}
           </h2>
         </div>
         {/*
@@ -639,8 +701,13 @@ export default async function SiteOrdersPage({
                     {o.warehouse && ` · ${o.warehouse}`}
                   </div>
                 </div>
-                <div className="text-white tabular-nums whitespace-nowrap font-semibold">
-                  {money(o.total)}
+                <div className="text-white tabular-nums whitespace-nowrap font-semibold text-right">
+                  {money(sumOf(o))}
+                  {isSetOrder(o) && (
+                    <span className="block text-zinc-500 text-xs font-normal">
+                      {setPieces(o)} × сет
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -822,7 +889,14 @@ export default async function SiteOrdersPage({
                         ⚠ той самий клієнт цього дня
                       </span>
                     )}
-                    {!o.delivery_date && (o.shipping === 'np' ? (
+                    {!o.delivery_date && (isSetOrder(o) ? (
+                      /* Сету день домовляє оператор у розмові — доти
+                         порожня дата не хиба, а те, що треба зробити */
+                      <span className="block text-amber-400 text-xs"
+                        title="Сет: день доставки домовляє оператор із клієнтом">
+                        день ще не домовлено
+                      </span>
+                    ) : o.shipping === 'np' ? (
                       /* Для Нової Пошти це не хиба, а стан: дати ще нема
                          з ким домовляти, і проставить її оператор */
                       <span className="block text-sky-400 text-xs"
@@ -835,7 +909,7 @@ export default async function SiteOrdersPage({
                         ⚠ немає дати доставки
                       </span>
                     ))}
-                    {Number(o.total ?? 0) === 0 && o.status !== 'Скасовано' && (
+                    {Number(o.total ?? 0) === 0 && o.status !== 'Скасовано' && !isSetOrder(o) && (
                       <span className="block text-amber-500 text-xs"
                         title="В угоді немає жодної позиції — збирати нема чого">
                         ⚠ угода без товарів
@@ -918,7 +992,12 @@ export default async function SiteOrdersPage({
                     )}
                   </td>
                   <td className="px-3 py-2 text-right text-white tabular-nums whitespace-nowrap">
-                    {money(o.total)}
+                    {money(sumOf(o))}
+                    {isSetOrder(o) && (
+                      <span className="block text-zinc-500 text-xs">
+                        {setPieces(o)} × сет
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2">
                     <StatusSelect

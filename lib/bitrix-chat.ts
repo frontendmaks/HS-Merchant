@@ -84,6 +84,18 @@ export async function onStatusChanged(
    * Клієнта повідомляємо після складу й окремо: якщо в нього немає
    * чату або месенджер мовчить, бланк на склад має піти однаково.
    */
+  /*
+   * Сет спершу дістає свою позицію.
+   *
+   * Його заявка приходить порожньою, і бланк без цього рядка — аркуш
+   * із порожньою таблицею: склад не знає ні що класти, ні за яким
+   * кодом пробивати. Тому не шлемо, поки позиції немає: мовчання тут
+   * видно в рядку замовлення, а порожній бланк у чаті — ні.
+   */
+  const { ensureSetItem } = await import('@/lib/set-items')
+  const prepared = await ensureSetItem(service, orderId)
+  if (prepared.error) return { error: prepared.error }
+
   const sheet = await sendOrderSheet(service, orderId)
 
   try {
