@@ -197,6 +197,8 @@ export default async function SiteOrdersPage({
   searchParams: Promise<{
     date?: string; stage?: string; page?: string
     wh?: string; slot?: string; src?: string; q?: string; period?: string
+    /** День у вкладці сетів: дата, `none` — без дня, `canceled` — скасовані */
+    setday?: string
   }>
 }) {
   const [role, me] = await Promise.all([getCurrentRole(), currentActor()])
@@ -204,6 +206,7 @@ export default async function SiteOrdersPage({
   /* Хто дивиться список: поруч із чужою відкритою карткою стане його ім'я */
   const {
     date: dateParam, page: pageParam, stage = 'new', wh = '', slot = '', src = '', q = '', period = '',
+    setday = '',
   } = await searchParams
 
   // За замовчуванням — сьогодні: саме сьогоднішні замовлення возять
@@ -402,13 +405,35 @@ export default async function SiteOrdersPage({
   /* Сети фільтруються так само — склад, пошук, — але не днем */
   const scopedSets = setRows.filter(narrow)
 
+  /*
+   * Скасовані сети — окремо від решти.
+   *
+   * Їх десятки, вони нікуди не їдуть і нічого не важать для дня, а в
+   * спільному списку стоять між тими, які везуть, і заважають рахувати
+   * очима. Тож у день вони не потрапляють зовсім — для них свій вибір.
+   */
+  const setsCanceled = scopedSets.filter(o => o.status === CANCELED || o.call_status === 'declined')
+  const setsLive = scopedSets.filter(o => !setsCanceled.includes(o))
+
+  /** День сету — лише погоджений; у решти в полі заглушка форми сайту */
+  const dayOf = (o: Row) =>
+    o.call_status === 'confirmed' && o.delivery_date ? o.delivery_date : ''
+
+  const setsPicked = setday === 'canceled'
+    ? setsCanceled
+    : setday === 'none'
+      ? setsLive.filter(o => !dayOf(o))
+      : setday
+        ? setsLive.filter(o => dayOf(o) === setday)
+        : setsLive
+
   const tabs = FUNNEL.map(f => ({
     key: f.key, label: f.label,
-    count: f.key === 'sets' ? scopedSets.length : scoped.filter(f.match).length,
+    count: f.key === 'sets' ? setsLive.length : scoped.filter(f.match).length,
   }))
 
   const matcher = FUNNEL.find(f => f.key === stage) ?? FUNNEL[0]
-  const orders = matcher.key === 'sets' ? scopedSets : scoped.filter(matcher.match)
+  const orders = matcher.key === 'sets' ? setsPicked : scoped.filter(matcher.match)
   const pageCount = Math.max(1, Math.ceil(orders.length / 50))
   const page = Math.min(pageCount, Math.max(1, Number(pageParam) || 1))
   const visibleOrders = orders.slice((page - 1) * 50, page * 50)
@@ -522,11 +547,9 @@ export default async function SiteOrdersPage({
    * поставила форма сайту, а не те, про що домовились із клієнтом.
    */
   const setDays = (() => {
-    const liveSets = scopedSets.filter(o =>
-      o.status !== CANCELED && o.call_status !== 'declined')
     const byDay = new Map<string, { orders: number; pieces: number }>()
-    for (const o of liveSets) {
-      const key = o.call_status === 'confirmed' && o.delivery_date ? o.delivery_date : ''
+    for (const o of setsLive) {
+      const key = dayOf(o)
       const acc = byDay.get(key) ?? { orders: 0, pieces: 0 }
       acc.orders++
       acc.pieces += setPieces(o)
@@ -534,6 +557,16 @@ export default async function SiteOrdersPage({
     }
     return [...byDay].sort(([a], [b]) => (a || '9999').localeCompare(b || '9999'))
   })()
+
+  /** Посилання на той самий список, але іншим днем — решта відбору лишається */
+  const setDayHref = (value: string) => {
+    const params = new URLSearchParams({ stage: 'sets' })
+    for (const [k, v] of Object.entries({ wh, slot, src, q, date: dateParam ?? '' })) {
+      if (v) params.set(k, v)
+    }
+    if (value) params.set('setday', value)
+    return `/orders/site?${params}`
+  }
 
   const live = scoped.filter(o => o.status !== 'Скасовано')
   const summary = {
@@ -622,21 +655,54 @@ export default async function SiteOrdersPage({
         </div>
       )}
 
-      {matcher.key === 'sets' && setDays.length > 0 && (
+      {/*
+        * Дні — не підсумок, а вибір.
+        *
+        * Сети везуть кількома вечорами, і дивляться на них по одному
+        * дню: скільки на Святвечір, скільки на Новий рік. Числа тут
+        * ті самі, що й були, але кожне відкриває свій день.
+        */}
+      {matcher.key === 'sets' && (setDays.length > 0 || setsCanceled.length > 0) && (
         <div className="bg-zinc-900 rounded-xl border border-zinc-800 px-4 py-3
-                        flex flex-wrap gap-x-8 gap-y-2">
+                        flex flex-wrap gap-x-3 gap-y-2">
+          <Link href={setDayHref('')}
+            className={`px-3 py-1.5 rounded-lg border ${!setday
+              ? 'bg-zinc-800 border-zinc-600 text-white'
+              : 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'}`}>
+            <div className="text-xs opacity-70">усі дні</div>
+            <div className="text-lg font-semibold tabular-nums">
+              {setsLive.reduce((n, o) => n + setPieces(o), 0)}
+              <span className="text-sm font-normal opacity-60"> сетів</span>
+            </div>
+          </Link>
+
           {setDays.map(([day, n]) => (
-            <div key={day || 'none'}>
-              <div className={day ? 'text-zinc-500 text-xs' : 'text-amber-500 text-xs'}>
+            <Link key={day || 'none'} href={setDayHref(day || 'none')}
+              className={`px-3 py-1.5 rounded-lg border ${setday === (day || 'none')
+                ? 'bg-zinc-800 border-zinc-600 text-white'
+                : 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'}`}>
+              <div className={`text-xs ${day ? 'opacity-70' : 'text-amber-500'}`}>
                 {day ? shortDate(day) : 'день не узгоджено'}
               </div>
-              <div className="text-white text-lg font-semibold tabular-nums">
-                {n.pieces} <span className="text-sm font-normal text-zinc-500">
-                  сетів · {n.orders} заявок
-                </span>
+              <div className="text-lg font-semibold tabular-nums">
+                {n.pieces}
+                <span className="text-sm font-normal opacity-60"> сетів · {n.orders} заявок</span>
               </div>
-            </div>
+            </Link>
           ))}
+
+          {setsCanceled.length > 0 && (
+            <Link href={setDayHref('canceled')}
+              className={`px-3 py-1.5 rounded-lg border ${setday === 'canceled'
+                ? 'bg-zinc-800 border-zinc-600 text-white'
+                : 'border-zinc-800 text-zinc-500 hover:text-zinc-300 hover:border-zinc-700'}`}>
+              <div className="text-xs opacity-70">скасовані</div>
+              <div className="text-lg font-semibold tabular-nums">
+                {setsCanceled.length}
+                <span className="text-sm font-normal opacity-60"> заявок</span>
+              </div>
+            </Link>
+          )}
         </div>
       )}
 
@@ -648,12 +714,16 @@ export default async function SiteOrdersPage({
               {/* Сети не належать дню на екрані — і підпис не має обіцяти,
                   що це вибірка цього дня */}
               {matcher.key === 'sets'
-                ? 'усі дні'
+                ? setday === 'canceled'
+                  ? 'скасовані'
+                  : setday === 'none'
+                    ? 'без узгодженого дня'
+                    : setday ? `на ${shortDate(setday)}` : 'усі дні'
                 : monthly
                   ? `за ${monthLabel}`
                   : `на ${date.split('-').reverse().slice(0, 2).join('.')}`}
               {matcher.key === 'sets'
-                ? ` · ${orders.reduce((n, o) => n + (o.status === 'Скасовано' ? 0 : setPieces(o)), 0)} сетів`
+                ? ` · ${orders.reduce((n, o) => n + (o.status === CANCELED ? 0 : setPieces(o)), 0)} сетів`
                 : ` · у роботі ${active.length}`}
             </span>
             {matcher.key === 'sets' && (
