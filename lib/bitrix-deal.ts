@@ -445,3 +445,69 @@ export function measureFor(unit: string | null | undefined) {
     ? { MEASURE_CODE: 166, MEASURE_NAME: 'кг' }
     : { MEASURE_CODE: 796, MEASURE_NAME: 'шт' }
 }
+
+/**
+ * Позиції замовлення — в угоду, якщо їх там немає зовсім.
+ *
+ * З угоди читає 1С, а з 1С — комплектація: рядок, якого в угоді немає,
+ * не доїде ні до накладної, ні до складу, хоч би який повний був бланк.
+ * Зазвичай позиції кладе туди сайт або наша ж правка, але буває, що не
+ * поклав ніхто: саме так виглядали заявки на сети, де угода не мала
+ * жодного товару взагалі.
+ *
+ * Чіпаємо тільки порожню угоду. Якщо в ній уже щось лежить — там
+ * працювали 1С, оператор або сайт, і переписувати це з нашого боку
+ * означало б затерти чиюсь правку мовчки.
+ */
+export async function fillDealRows(
+  service: Service,
+  orderId: string,
+): Promise<{ filled: number; error?: string }> {
+  try {
+    const { data: order } = await service.from('orders')
+      .select('bitrix_deal_id').eq('id', orderId).maybeSingle()
+
+    const dealId = Number((order as { bitrix_deal_id?: number } | null)?.bitrix_deal_id ?? 0)
+    if (!dealId) return { filled: 0 }
+
+    const existing = await bitrix<unknown[]>('crm.deal.productrows.get', { id: dealId })
+    if (existing?.length) return { filled: 0 }
+
+    const { data: items } = await service.from('order_items')
+      .select('position, title, unit, price_per_unit, ordered_qty, product_id, bitrix_product_id')
+      .eq('order_id', orderId).eq('removed', false).order('position')
+
+    const lines = (items ?? []) as ItemRow[]
+    if (!lines.length) return { filled: 0 }
+
+    const ourIds = lines.map(l => l.product_id).filter(Boolean) as string[]
+    const { data: products } = ourIds.length
+      ? await service.from('products').select('id, uid_1c').in('id', ourIds)
+      : { data: [] }
+
+    const uidByOurId = new Map(
+      (products ?? []).filter(p => p.uid_1c).map(p => [p.id as string, p.uid_1c as string]),
+    )
+    const bitrixByUid = await productIds(service, [...new Set(uidByOurId.values())])
+
+    const rows = lines.map(l => {
+      const uid = l.product_id ? uidByOurId.get(l.product_id) : undefined
+      const id = isDeliveryLine(l)
+        ? BITRIX_DELIVERY_PRODUCT_ID
+        : (l.bitrix_product_id ?? (uid ? bitrixByUid.get(uid) : undefined))
+
+      return {
+        ...(id ? { PRODUCT_ID: id } : {}),
+        PRODUCT_NAME: l.title,
+        PRICE: Number(l.price_per_unit),
+        QUANTITY: Number(l.ordered_qty),
+        ...measureFor(l.unit),
+      }
+    })
+
+    await bitrix('crm.deal.productrows.set', { id: dealId, rows })
+    return { filled: rows.length }
+  } catch (e) {
+    return { filled: 0, error: e instanceof Error ? e.message : String(e) }
+  }
+}

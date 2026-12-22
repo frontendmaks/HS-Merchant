@@ -60,7 +60,7 @@ beforeEach(() => {
 
 describe('сет в угоді', () => {
   it('ставить рядок товару й знімає ручний режим суми', async () => {
-    const { db } = fakeDb({ order: null, items: 0, products: [CARD] })
+    const { db } = fakeDb({ order: null, items: [], products: [CARD] })
     const res = await pushSetToDeal(
       db, { deal_title: 'Передзамовлення - Різдвяний сет', bitrix_deal_id: 205684 }, 3)
 
@@ -77,7 +77,7 @@ describe('сет в угоді', () => {
   it('без товару в каталозі Бітрікса каже, чого бракує', async () => {
     mocks.bitrix.mockImplementation(async (method: string) =>
       method === 'crm.product.list' ? [] : true)
-    const { db } = fakeDb({ order: null, items: 0, products: [CARD] })
+    const { db } = fakeDb({ order: null, items: [], products: [CARD] })
     const res = await pushSetToDeal(
       db, { deal_title: 'Передзамовлення - Різдвяний сет', bitrix_deal_id: 1 }, 1)
     expect(res.card).toBeUndefined()
