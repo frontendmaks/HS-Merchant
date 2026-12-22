@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { notFound } from 'next/navigation'
 import { marketNumberLabel } from '@/lib/order-source'
 import { createServiceClient } from '@/lib/supabase/service'
+import { setProductOf } from '@/lib/order-sets'
 import PrintButton from './PrintButton'
 
 /**
@@ -99,9 +100,27 @@ export default async function OrderSheet({
 
   const { data: items } = await service
     .from('order_items')
-    .select('position, title, unit, ordered_qty, ordered_pieces, order_unit, price_per_unit, ordered_total')
+    .select('position, title, unit, ordered_qty, ordered_pieces, order_unit, price_per_unit, ordered_total, product_id')
     .eq('order_id', order.id)
     .order('position')
+
+  /*
+   * Код 1С — для сету, і тільки для складу.
+   *
+   * Решту позицій комірник бере з полиці за назвою, а сет пробивають
+   * окремою номенклатурою: без коду його в 1С шукають назвою, якої
+   * там чотири різні. Клієнтові цей рядок ні про що не каже, тож у
+   * його примірнику бланка його немає.
+   */
+  const setLines = forCustomer
+    ? []
+    : (items ?? []).filter(i => setProductOf(i.title as string) && i.product_id)
+  const { data: setCards } = setLines.length
+    ? await service.from('products').select('id, code_1c')
+      .in('id', setLines.map(i => i.product_id as string))
+    : { data: [] as { id: string; code_1c: string | null }[] }
+  const codeOf = new Map(
+    (setCards ?? []).map(p => [p.id as string, p.code_1c as string | null]))
 
   const when = order.delivery_date
     ? new Date(order.delivery_date as string).toLocaleDateString('uk-UA', {
@@ -184,7 +203,14 @@ export default async function OrderSheet({
             {(items ?? []).map((i, n) => (
               <tr key={i.position as number} style={{ borderBottom: THIN }}>
                 <td className="py-2">{n + 1}</td>
-                <td className="py-2">{i.title}</td>
+                <td className="py-2">
+                  {i.title}
+                  {codeOf.get(i.product_id as string) && (
+                    <span className="block text-xs" style={MUTED}>
+                      код 1С: {codeOf.get(i.product_id as string)}
+                    </span>
+                  )}
+                </td>
                 <td className="py-2 text-right whitespace-nowrap">
                   {i.order_unit === 'шт' && i.ordered_pieces ? (
                     <>
