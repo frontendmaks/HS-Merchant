@@ -14,10 +14,10 @@ import SyncButton from './SyncButton'
 import SiteFilters from './SiteFilters'
 import { lastCronRun } from '@/lib/cron-log'
 import EditButton from './EditButton'
-import MergePreorders from './MergePreorders'
 import DeleteButton from './DeleteButton'
 import OperatorNote from '../OperatorNote'
-import { ANY_SET_FILTER, NOT_HELD_SET_FILTER, isSetOrder, setAmount, setPieces } from '@/lib/order-sets'
+import { ANY_SET_FILTER, CALL_LABEL, NOT_HELD_SET_FILTER, SET_PRICE, isSetOrder, setAmount, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
+import SetPieces from './sets/SetPieces'
 import { hasFastDelivery } from '@/lib/delivery-fee'
 import { isPickup, PICKUP_POINT } from '@/lib/order-pickup'
 
@@ -458,13 +458,6 @@ export default async function SiteOrdersPage({
     date, stage, wh, slot, src, q, period, page: String(next),
   })
 
-  /*
-   * Що можна звести в одне замовлення.
-   *
-   * Беремо передзамовлення з того, що зараз у списку: об'єднання має
-   * стосуватись того, на що людина дивиться, а не всього місяця.
-   */
-  const mergeable = orders.filter(o => o.status === PREORDER)
   const active = scoped.filter(o => isInProgress(o.status))
 
   // Пропонуємо лише те, що цього дня справді є: порожній варіант у списку
@@ -519,6 +512,28 @@ export default async function SiteOrdersPage({
    * заявках там нуль, і список показував «0 ₴» навпроти кожної.
    */
   const sumOf = (o: Row) => isSetOrder(o) ? setAmount(o) : Number(o.total ?? 0)
+
+  /*
+   * Сети по днях — те, заради чого вкладку й дивляться.
+   *
+   * Їх везуть двома вечорами, і питання щоразу одне: скільки на
+   * Святвечір, скільки на Новий рік і хто ще без дня. День беремо
+   * лише в підтверджених: у решти в полі стоїть «завтра», яке
+   * поставила форма сайту, а не те, про що домовились із клієнтом.
+   */
+  const setDays = (() => {
+    const liveSets = scopedSets.filter(o =>
+      o.status !== CANCELED && o.call_status !== 'declined')
+    const byDay = new Map<string, { orders: number; pieces: number }>()
+    for (const o of liveSets) {
+      const key = o.call_status === 'confirmed' && o.delivery_date ? o.delivery_date : ''
+      const acc = byDay.get(key) ?? { orders: 0, pieces: 0 }
+      acc.orders++
+      acc.pieces += setPieces(o)
+      byDay.set(key, acc)
+    }
+    return [...byDay].sort(([a], [b]) => (a || '9999').localeCompare(b || '9999'))
+  })()
 
   const live = scoped.filter(o => o.status !== 'Скасовано')
   const summary = {
@@ -607,27 +622,23 @@ export default async function SiteOrdersPage({
         </div>
       )}
 
-      {/* Об'єднання — там, де передзамовлення видно.
-          Раніше воно жило лише на вкладці «Передзамовлення», але ті самі
-          замовлення частіше трапляються на очі в «Потребує уваги»: сайт
-          не розпізнав адресу, і людина відкриває саме її. Об'єднати їх
-          звідти було неможливо — доводилось шукати ту саму пару на іншій
-          вкладці. Тепер пропонуємо скрізь, де в списку є що об'єднувати. */}
-      {mergeable.length > 1 && (
-        <MergePreorders
-          date={date}
-          candidates={mergeable.map(o => ({
-            id: o.id,
-            external_id: o.external_id,
-            customer_name: o.customer_name,
-            customer_phone: o.customer_phone,
-            address: o.address,
-            warehouse: o.warehouse,
-            total: o.total,
-          }))}
-        />
+      {matcher.key === 'sets' && setDays.length > 0 && (
+        <div className="bg-zinc-900 rounded-xl border border-zinc-800 px-4 py-3
+                        flex flex-wrap gap-x-8 gap-y-2">
+          {setDays.map(([day, n]) => (
+            <div key={day || 'none'}>
+              <div className={day ? 'text-zinc-500 text-xs' : 'text-amber-500 text-xs'}>
+                {day ? shortDate(day) : 'день не узгоджено'}
+              </div>
+              <div className="text-white text-lg font-semibold tabular-nums">
+                {n.pieces} <span className="text-sm font-normal text-zinc-500">
+                  сетів · {n.orders} заявок
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
-
 
       <div className="bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
         <div className="px-4 py-3 border-b border-zinc-800">
@@ -702,12 +713,11 @@ export default async function SiteOrdersPage({
                   </div>
                 </div>
                 <div className="text-white tabular-nums whitespace-nowrap font-semibold text-right">
-                  {money(sumOf(o))}
-                  {isSetOrder(o) && (
-                    <span className="block text-zinc-500 text-xs font-normal">
-                      {setPieces(o)} × сет
-                    </span>
-                  )}
+                  {isSetOrder(o) ? (
+                    <SetPieces id={o.id} pieces={setPieces(o)} amount={setAmount(o)}
+                      price={SET_PRICE[setProductOf(o.deal_title) ?? ''] ?? 0}
+                      edited={o.set_pieces != null} readOnly={readOnly} />
+                  ) : money(sumOf(o))}
                 </div>
               </div>
 
@@ -829,6 +839,18 @@ export default async function SiteOrdersPage({
                       <span className="block text-amber-500 text-xs"
                         title="Вільних номерів у журналі не лишилось — число видано по порядку">
                         понад журнал
+                      </span>
+                    )}
+                    {isSetOrder(o) && (
+                      /* Для сету день важить рівно стільки, скільки
+                         важить дзвінок: доти в полі стоїть «завтра»,
+                         яке поставила форма сайту */
+                      <span className={`block text-xs ${o.call_status === 'confirmed'
+                        ? 'text-emerald-500'
+                        : o.call_status === 'declined' ? 'text-red-400' : 'text-amber-500'}`}>
+                        {o.call_status
+                          ? CALL_LABEL[o.call_status as CallStatus]
+                          : 'не дзвонили'}
                       </span>
                     )}
                     {!o.chat_sent_at && o.chat_error && <span className="block text-red-400 text-xs">⚠ {o.chat_error}</span>}
@@ -953,7 +975,16 @@ export default async function SiteOrdersPage({
                     )}
                   </td>
                   <td className="px-3 py-2 text-zinc-300 whitespace-nowrap text-xs">
-                    {shortDate(o.delivery_date)}
+                    {/* У непідтвердженого сету в полі стоїть «завтра» від
+                        форми сайту — показувати його як день доставки
+                        означає обіцяти день, про який ніхто не говорив */}
+                    <span className={isSetOrder(o) && o.call_status !== 'confirmed'
+                      ? 'text-zinc-600 line-through' : ''}>
+                      {shortDate(o.delivery_date)}
+                    </span>
+                    {isSetOrder(o) && o.call_status !== 'confirmed' && o.delivery_date && (
+                      <span className="block text-amber-500">день не узгоджено</span>
+                    )}
                     {o.delivery_slot && <span className="block text-zinc-500">{o.delivery_slot}</span>}
                   </td>
                   <td className="px-3 py-2 text-zinc-300 text-xs whitespace-nowrap">
@@ -992,12 +1023,13 @@ export default async function SiteOrdersPage({
                     )}
                   </td>
                   <td className="px-3 py-2 text-right text-white tabular-nums whitespace-nowrap">
-                    {money(sumOf(o))}
-                    {isSetOrder(o) && (
-                      <span className="block text-zinc-500 text-xs">
-                        {setPieces(o)} × сет
-                      </span>
-                    )}
+                    {isSetOrder(o) ? (
+                      /* Кількість сетів правлять тут же: про неї домовляються
+                         в розмові, і відкривати заради неї картку нема коли */
+                      <SetPieces id={o.id} pieces={setPieces(o)} amount={setAmount(o)}
+                        price={SET_PRICE[setProductOf(o.deal_title) ?? ''] ?? 0}
+                        edited={o.set_pieces != null} readOnly={readOnly} />
+                    ) : money(sumOf(o))}
                   </td>
                   <td className="px-3 py-2">
                     <StatusSelect

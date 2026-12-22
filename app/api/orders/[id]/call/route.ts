@@ -17,7 +17,7 @@ import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { FIELD, updateDealChecked } from '@/lib/bitrix-deal'
 import { stageId } from '@/lib/bitrix-stages'
 import { getCurrentRole } from '@/lib/getRole'
-import type { CallStatus } from '@/lib/order-sets'
+import { setPieces, type CallStatus } from '@/lib/order-sets'
 
 const STATUSES: CallStatus[] = ['no_answer', 'confirmed', 'declined']
 
@@ -40,7 +40,7 @@ export async function POST(
 
   const service = createServiceClient()
   const { data: order } = await service.from('orders')
-    .select('id, bitrix_deal_id, call_status, delivery_date, status')
+    .select('id, bitrix_deal_id, call_status, delivery_date, status, deal_title, total, set_pieces')
     .eq('id', id).single()
   if (!order) return NextResponse.json({ error: 'Замовлення не знайдено' }, { status: 404 })
 
@@ -57,6 +57,16 @@ export async function POST(
       return NextResponse.json({ error: 'Вкажіть день доставки, про який домовились' }, { status: 400 })
     }
     patch.delivery_date = date
+    /*
+     * Кількість записуємо числом, поки вона ще відома.
+     *
+     * Доти її тримала лише сума угоди — а Бітрікс на першій же нашій
+     * правці перераховує суму з товарів, яких у заявці немає, і
+     * ставить нуль. Так у шістдесяти чотирьох підтверджених заявках
+     * сума стала нульовою, і кількість у них вирахувати вже нема з
+     * чого: будь-яке замовлення виглядає як один сет.
+     */
+    patch.set_pieces = setPieces(order)
     /* Огляд іще не бачив цього замовлення як справжнього — нехай погляне */
     patch.auto_done_at = null
     patch.auto_problem = null
@@ -84,9 +94,23 @@ export async function POST(
   const { error } = await service.from('orders').update(patch).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
+  /*
+   * Позиція в угоду — після правки полів, не до неї.
+   *
+   * Саме правка полів і обнуляє суму: Бітрікс перераховує її з
+   * товарів. Поставивши рядок після, ми лишаємо в угоді і день, і
+   * справжню суму — стільки сетів, скільки домовились.
+   */
+  let dealWarning: string | null = null
+  if (status === 'confirmed') {
+    const { pushSetToDeal } = await import('@/lib/set-items')
+    const pushed = await pushSetToDeal(service, order, setPieces(order))
+    if (pushed.error) dealWarning = pushed.error
+  }
+
   await logOrderEvent(service, id, 'set_call',
     { old: order.call_status, new: status, details: { date: patch.delivery_date ?? null } }, actor)
   await broadcastOrderChange(id, 'status')
 
-  return NextResponse.json({ success: true })
+  return NextResponse.json({ success: true, warning: dealWarning })
 }
