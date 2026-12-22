@@ -22,7 +22,7 @@ import { reserveNumber, linkNumber, repairSheetRows } from '@/lib/manual-registe
 import { bitrix } from '@/lib/bitrix'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { CLOSED_STAGES, stageId } from '@/lib/bitrix-stages'
-import { NOT_HELD_SET_FILTER } from '@/lib/order-sets'
+import { NOT_HELD_SET_FILTER, isSetOrder } from '@/lib/order-sets'
 import { SLOT_FIELD, slotId, slotLabel, normalizeSlot } from '@/lib/bitrix-slots'
 
 type Service = ReturnType<typeof createServiceClient>
@@ -38,6 +38,8 @@ interface Row {
   id: string
   external_id: string | null
   bitrix_deal_id: number | null
+  /** Назва угоди — за нею впізнаємо заявку на сет */
+  deal_title: string | null
   customer_name: string | null
   customer_phone: string | null
   address: string | null
@@ -424,7 +426,7 @@ async function autoProcessSiteOrdersUnlocked(
 
     let query = service
       .from('orders')
-      .select('id, external_id, bitrix_deal_id, customer_name, customer_phone, address, warehouse, warehouse_pinned, delivery_zone, delivery_date, delivery_slot, manual_number, number_source, status, total, created_at, order_date, platform, chat_sent_at')
+      .select('id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, warehouse, warehouse_pinned, delivery_zone, delivery_date, delivery_slot, manual_number, number_source, status, total, created_at, order_date, platform, chat_sent_at')
       .in('platform', ['site', 'manual'])
       .is('auto_done_at', null)
       .gte('delivery_date', horizon)
@@ -484,6 +486,36 @@ async function autoProcessSiteOrdersUnlocked(
       if (!count && order.platform === 'site' && order.bitrix_deal_id) {
         const filled = await fillFromSite(service, order)
         if (filled) { count = filled; result.refilled = (result.refilled ?? 0) + 1 }
+      }
+
+      /*
+       * Сету позиції брати нізвідки, крім каталогу.
+       *
+       * Його заявка не має ні замовлення на сайті, ні товарів в угоді:
+       * у Бітріксі це сама назва. Тож рядок складаємо з картки 1С —
+       * той самий, що його ставить підтвердження дзвінка. Тут він на
+       * випадок, коли заявка прийшла іншим шляхом або рядок не став
+       * тоді: бланк без позиції — аркуш із порожньою таблицею.
+       */
+      if (!count && isSetOrder(order)) {
+        const { ensureSetItem } = await import('@/lib/set-items')
+        const done = await ensureSetItem(service, order.id)
+        if (!done.error) { count = 1; result.refilled = (result.refilled ?? 0) + 1 }
+      }
+
+      /*
+       * Позиції є в замовленні, а в угоді порожньо.
+       *
+       * Бланк від цього не страждає — він читає замовлення, — але 1С
+       * читає угоду, а з 1С бере комплектація. Таке замовлення
+       * виглядає зібраним і доходить до складу накладною без жодного
+       * рядка. Тож порожню угоду наповнюємо тим, що вже є в
+       * замовленні; у непорожню не лізьмо — там працювали інші.
+       */
+      if (count && order.bitrix_deal_id) {
+        const { fillDealRows } = await import('@/lib/bitrix-deal')
+        const sent = await fillDealRows(service, order.id)
+        if (sent.filled) result.refilled = (result.refilled ?? 0) + 1
       }
 
       const problems = missingFields(order, count ?? 0)

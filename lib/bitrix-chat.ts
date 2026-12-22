@@ -96,6 +96,22 @@ export async function onStatusChanged(
   const prepared = await ensureSetItem(service, orderId)
   if (prepared.error) return { error: prepared.error }
 
+  /*
+   * Порожнім на склад не їде жодне замовлення.
+   *
+   * Бланк без позицій — аркуш із порожньою таблицею й «Разом 0 ₴»:
+   * комірник не знає ні що класти, ні скільки, і дізнається про це вже
+   * від кур'єра. Якщо позицій немає, статус не стає, а оператор бачить
+   * причину — її видно одразу, на відміну від бланка в чужому чаті.
+   */
+  const { count } = await service.from('order_items')
+    .select('id', { count: 'exact', head: true })
+    .eq('order_id', orderId).eq('removed', false)
+
+  if (!count) {
+    return { error: 'У замовленні немає жодної позиції — бланк пішов би порожнім' }
+  }
+
   const sheet = await sendOrderSheet(service, orderId)
 
   try {
