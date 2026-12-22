@@ -8,7 +8,8 @@ import { SET_CODE_1C, isSetOrder } from '@/lib/order-sets'
 
 type State = {
   order: Record<string, unknown> | null
-  items: number
+  /** Позиції, які вже є в замовленні */
+  items: { id: string; title: string | null; ordered_qty: number }[]
   products: Record<string, unknown>[]
 }
 
@@ -18,9 +19,13 @@ const CARD = {
 }
 
 function fakeDb(state: State) {
-  const seen: { inserted: Record<string, unknown> | null } = { inserted: null }
+  const seen: {
+    inserted: Record<string, unknown> | null
+    updated: Record<string, unknown> | null
+  } = { inserted: null, updated: null }
+
   const answer = (table: string) => table === 'order_items'
-    ? { count: state.items, data: null, error: null }
+    ? { data: state.items, error: null }
     : { data: state.products, error: null }
 
   const db = {
@@ -32,6 +37,10 @@ function fakeDb(state: State) {
         insert: async (row: Record<string, unknown>) => {
           seen.inserted = row
           return { error: null }
+        },
+        update: (row: Record<string, unknown>) => {
+          seen.updated = row
+          return { ...q, eq: async () => ({ error: null }) }
         },
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         then: (ok: any, no: any) => Promise.resolve(answer(table)).then(ok, no),
@@ -83,7 +92,7 @@ describe('позиція сету перед бланком', () => {
         deal_title: 'Передзамовлення Оля - Різдвяний сет',
         total: 0, set_pieces: 3, bitrix_deal_id: 205684,
       },
-      items: 0, products: [CARD],
+      items: [], products: [CARD],
     })
     expect(await ensureSetItem(db, 'order')).toEqual({})
     expect(seen.inserted).toMatchObject({
@@ -105,7 +114,7 @@ describe('позиція сету перед бланком', () => {
         deal_title: 'Передзамовлення - Різдвяний сет',
         total: 3290, set_pieces: null, bitrix_deal_id: 7,
       },
-      items: 0, products: [CARD],
+      items: [], products: [CARD],
     })
     expect(await ensureSetItem(db, 'order')).toEqual({})
     /* `manual` синхронізація не чіпає: інакше бланк спорожнів би на
@@ -116,27 +125,42 @@ describe('позиція сету перед бланком', () => {
   it('кількість без розмови рахується з суми угоди', async () => {
     const { db, seen } = fakeDb({
       order: { deal_title: 'Передзамовлення - Новорічний сет', total: 8580, set_pieces: null },
-      items: 0,
+      items: [],
       products: [{ ...CARD, name: 'Новорічний сет', external_id: '976824' }],
     })
     await ensureSetItem(db, 'order')
     expect(seen.inserted).toMatchObject({ ordered_qty: 2, ordered_total: 8580 })
   })
 
-  it('зібране руками не чіпає', async () => {
+  it('зібране руками не чіпає, але угода кількість дістає', async () => {
     const { db, seen } = fakeDb({
-      order: { deal_title: 'Передзамовлення - Різдвяний сет', total: 0, set_pieces: 1 },
-      items: 4, products: [CARD],
+      order: { deal_title: 'Передзамовлення - Різдвяний сет', total: 0, set_pieces: 1, bitrix_deal_id: 9 },
+      items: [{ id: 'a', title: 'Ковбаса домашня', ordered_qty: 2 }], products: [CARD],
+    })
+    expect(await ensureSetItem(db, 'order')).toEqual({})
+    /* Оператор склав замовлення сам — переписувати складене не можна */
+    expect(seen.inserted).toBeNull()
+    expect(seen.updated).toBeNull()
+    /* А в угоді сет має стояти: з нього рахується сума й бере номенклатуру 1С */
+    expect(mocks.bitrix).toHaveBeenCalledWith('crm.deal.productrows.set', {
+      id: 9, rows: [{ PRODUCT_ID: 24018, PRICE: 3290, QUANTITY: 1 }],
+    })
+  })
+
+  it('уже дописану позицію сету оновлює, а не дублює', async () => {
+    const { db, seen } = fakeDb({
+      order: { deal_title: 'Передзамовлення - Різдвяний сет', total: 0, set_pieces: 3, bitrix_deal_id: 9 },
+      items: [{ id: 'set-line', title: 'Різдвяний сет', ordered_qty: 1 }], products: [CARD],
     })
     expect(await ensureSetItem(db, 'order')).toEqual({})
     expect(seen.inserted).toBeNull()
-    expect(mocks.bitrix).not.toHaveBeenCalled()
+    expect(seen.updated).toMatchObject({ ordered_qty: 3, ordered_total: 9870 })
   })
 
   it('звичайного замовлення не стосується', async () => {
     const { db, seen } = fakeDb({
       order: { deal_title: 'Замовлення з сайту', total: 500, set_pieces: null },
-      items: 0, products: [CARD],
+      items: [], products: [CARD],
     })
     await ensureSetItem(db, 'order')
     expect(seen.inserted).toBeNull()
@@ -145,7 +169,7 @@ describe('позиція сету перед бланком', () => {
   it('без картки з 1С каже, чому бланк не пішов', async () => {
     const { db, seen } = fakeDb({
       order: { deal_title: 'Передзамовлення - Різдвяний сет', total: 0, set_pieces: 1 },
-      items: 0, products: [],
+      items: [], products: [],
     })
     const res = await ensureSetItem(db, 'order')
     expect(res.error).toContain(SET_CODE_1C['Різдвяний сет'])

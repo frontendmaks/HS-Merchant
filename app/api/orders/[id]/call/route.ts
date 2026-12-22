@@ -161,17 +161,20 @@ export async function POST(
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   /*
-   * Позиція в угоду — після правки полів, не до неї.
+   * Позиція — після правки полів, не до неї.
    *
    * Саме правка полів і обнуляє суму: Бітрікс перераховує її з
    * товарів. Поставивши рядок після, ми лишаємо в угоді і день, і
    * справжню суму — стільки сетів, скільки домовились.
+   *
+   * Той самий рядок іде в замовлення: бланк читає позиції, і без нього
+   * друкується аркуш із порожньою таблицею й «Разом 0 ₴».
    */
   let dealWarning: string | null = null
   if (status === 'confirmed') {
-    const { pushSetToDeal } = await import('@/lib/set-items')
-    const pushed = await pushSetToDeal(service, order, setPieces(order))
-    if (pushed.error) dealWarning = pushed.error
+    const { ensureSetItem } = await import('@/lib/set-items')
+    const prepared = await ensureSetItem(service, id, { pieces: setPieces(order) })
+    if (prepared.error) dealWarning = prepared.error
   }
 
   await logOrderEvent(service, id, 'set_call',
