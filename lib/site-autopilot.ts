@@ -57,6 +57,8 @@ interface Row {
   created_at: string | null
   /** День самого замовлення; `created_at` — це лише час нашого імпорту */
   order_date: string | null
+  /** Оператор сказав, що це не дубль, — більше не шукаємо близнюка */
+  twin_ok: boolean | null
 }
 
 export interface AutopilotResult {
@@ -132,6 +134,16 @@ const TWIN_MINUTES = 30
  * чуже, і останнє слово за оператором.
  */
 async function twinOf(service: Service, order: Row): Promise<Row | null> {
+  /*
+   * Слово оператора головніше за збіг.
+   *
+   * Одна клієнтка замовила два однакові сети на дві адреси — для
+   * правила це близнюк, для життя два замовлення. Коли людина
+   * подивилась і сказала «обидва везуть», більше не питаємо: інакше
+   * кожен прохід знову відбирав би в замовлення номер.
+   */
+  if (order.twin_ok) return null
+
   const phone = digits(order.customer_phone)
   if (!phone || !order.delivery_date || !order.created_at) return null
   if (!order.total || Number(order.total) <= 0) return null
@@ -426,7 +438,7 @@ async function autoProcessSiteOrdersUnlocked(
 
     let query = service
       .from('orders')
-      .select('id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, warehouse, warehouse_pinned, delivery_zone, delivery_date, delivery_slot, manual_number, number_source, status, total, created_at, order_date, platform, chat_sent_at')
+      .select('id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, warehouse, warehouse_pinned, delivery_zone, delivery_date, delivery_slot, manual_number, number_source, status, total, created_at, order_date, platform, chat_sent_at, twin_ok')
       .in('platform', ['site', 'manual'])
       .is('auto_done_at', null)
       .gte('delivery_date', horizon)

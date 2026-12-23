@@ -47,7 +47,8 @@ interface Row {
   customer_phone: string | null; address: string | null; warehouse: string | null
   delivery_zone: string | null; delivery_date: string | null; delivery_slot: string | null
   total: number | null; status: string | null; share_token: string | null
-  auto_done_at: string | null; auto_problem: string | null; chat_sent_at: string | null; chat_error: string | null
+  auto_done_at: string | null; auto_problem: string | null; duplicate_of: string | null
+  chat_sent_at: string | null; chat_error: string | null
   bitrix_deal_id: number | null; bitrix_error: string | null
   /** Куди перенесли це замовлення: id нового примірника на іншому дні */
   moved_to_order_id: string | null
@@ -251,7 +252,7 @@ export default async function SiteOrdersPage({
 
   const supabase = createServiceClient()
 
-  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, moved_to_order_id, customer_comment, operator_comment, shipping, deal_title, items, call_status, set_pieces, review:order_reviews(rating, comment)'
+  const COLUMNS = 'id, external_id, manual_number, number_source, platform, order_date, customer_name, customer_phone, address, warehouse, delivery_zone, delivery_date, delivery_slot, total, status, share_token, auto_done_at, auto_problem, duplicate_of, chat_sent_at, chat_error, bitrix_deal_id, bitrix_error, moved_to_order_id, customer_comment, operator_comment, shipping, deal_title, items, call_status, set_pieces, review:order_reviews(rating, comment)'
 
   const pager = <T,>(q: unknown) => q as unknown as {
     range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
@@ -864,7 +865,8 @@ export default async function SiteOrdersPage({
               <div className="flex items-center gap-2
                               [&_button]:h-11 [&_button]:px-3 [&_button]:rounded-lg
                               [&_button]:bg-zinc-800/60 [&_button]:text-sm">
-                <EditButton id={o.id} warehouses={warehouses} recheck={!!o.auto_problem} me={me} />
+                <EditButton id={o.id} warehouses={warehouses} recheck={!!o.auto_problem}
+                  twin={!!o.duplicate_of} me={me} />
               </div>
             </div>
           ))}
@@ -1111,7 +1113,8 @@ export default async function SiteOrdersPage({
                     />
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
-                    <EditButton id={o.id} warehouses={warehouses} recheck={!!o.auto_problem} me={me} />
+                    <EditButton id={o.id} warehouses={warehouses} recheck={!!o.auto_problem}
+                  twin={!!o.duplicate_of} me={me} />
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {o.share_token && (
