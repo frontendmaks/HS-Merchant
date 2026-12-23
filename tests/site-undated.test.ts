@@ -32,6 +32,23 @@ describe('замовлення поза днем', () => {
     }
   })
 
+  it('«Усі» бере безденні, але не чужий день', () => {
+    const at = page.indexOf('const strayDay')
+    expect(at).toBeGreaterThan(0)
+    const rule = page.slice(at, at + 400)
+    /* Чужий день — лише той, що має дату і в день на екрані не потрапив */
+    expect(rule).toContain("!seenIds.has(o.id) && o.delivery_date")
+    expect(rule).toContain("f.key !== 'all' || !strayDay.has(o.id)")
+  })
+
+  it('своя вкладка Нової Пошти чужого дня не втрачає', () => {
+    const at = page.indexOf('const fits =')
+    const rule = page.slice(at, at + 200)
+    /* Відсіюємо тільки в «Усіх»: у «np» і «fast» усе лишається */
+    expect(rule).not.toContain("f.key === 'np'")
+    expect(rule).toContain("f.key !== 'all'")
+  })
+
   it('правка не перетворює Нову Пошту на кур\'єра в Бітріксі', () => {
     expect(deal).toContain("order.shipping === 'np' ? SHIPPING_NP : SHIPPING_DELIVERY")
   })
