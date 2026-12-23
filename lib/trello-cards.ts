@@ -19,6 +19,7 @@ import { phoneKey } from '@/lib/phone'
 import { slotStartMinutes } from '@/lib/bitrix-slots'
 import { kyivToday, kyivMinutesNow } from '@/lib/delivery-slots'
 import type { Check } from '@/lib/system-health'
+import { setProductOf } from '@/lib/order-sets'
 
 type Service = ReturnType<typeof createServiceClient>
 
@@ -27,7 +28,7 @@ const MARK = '— — — Мерчант — — —'
 const PREORDER = 'ПЕРЕДЗАМОВЛЕННЯ'
 
 /** Усе, що потрібно, аби зіставити картку із замовленням і дописати її */
-const COLUMNS = 'id, platform, manual_number, delivery_date, delivery_slot, address, customer_name, customer_phone, warehouse, share_token, status, trello_card_id, duplicate_of, customer_comment'
+const COLUMNS = 'id, platform, manual_number, delivery_date, delivery_slot, address, customer_name, customer_phone, warehouse, share_token, status, trello_card_id, duplicate_of, customer_comment, deal_title'
 
 export interface CardResult {
   looked: number
@@ -131,6 +132,8 @@ interface OrderRow {
   /** Якщо заповнено — це другий примірник, і дошці він не потрібен */
   duplicate_of: string | null
   customer_comment: string | null
+  /** Назва угоди — по ній упізнаємо сет */
+  deal_title?: string | null
 }
 
 /**
@@ -490,9 +493,24 @@ export async function enrichNewCards(
        * у самій картці — виправляти день не наша справа, але знати про
        * нього має той, хто з карткою працює.
        */
+      /*
+       * Сет не збігається днями й після передзамовлення.
+       *
+       * День у картці — той, що стояв в угоді, коли інтеграція її
+       * створила: для сету це заглушка форми сайту. Справжній день
+       * з'являється в розмові, і правлять його в нас, а не в картці.
+       *
+       * Доки це правило діяло лише на передзамовлення, картка сету
+       * відчіплювалась тієї ж миті, коли замовлення ставало на
+       * комплектацію: 23 грудня картка №5 так і лишилась у «Нових
+       * замовленнях» з днем 17-го — без переїзду на склад, хоч бланк у
+       * чаті вже був. Тож сет чіпляємо за телефоном на будь-якому
+       * статусі — аби живе замовлення в нього було одне.
+       */
       const preorder = date
         ? phones.map(p => (liveByPhone.get(p) ?? []))
-          .find(found => found.length === 1 && found[0].status === PREORDER)?.[0]
+          .find(found => found.length === 1
+            && (found[0].status === PREORDER || !!setProductOf(found[0].deal_title)))?.[0]
         : undefined
 
       const order = hit
