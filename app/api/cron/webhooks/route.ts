@@ -5,6 +5,7 @@ import { drainBitrixEvents } from '@/lib/bitrix-event-queue'
 import { drainOrderEffects } from '@/lib/order-effects'
 import { deliverWebhooks } from '@/lib/integration-webhooks'
 import { createServiceClient } from '@/lib/supabase/service'
+import { sweepPreorderDeals } from '@/lib/set-fresh-deal'
 import { logCronRun } from '@/lib/cron-log'
 
 /**
@@ -22,7 +23,16 @@ export async function GET(request: NextRequest) {
   try {
     await Promise.all([drainOrderEffects(5), drainBitrixEvents(3)])
     const result = await deliverWebhooks()
-    await logCronRun(createServiceClient(), 'webhooks', startedAt, result)
+
+    /*
+     * Заразом підбираємо передзамовлення, які вже комплектуються, а
+     * 1С їх не бачить: стадію міг посунути менеджер у Бітріксі, і тоді
+     * зміна статусу, яка заводить свіжу угоду, не спрацювала зовсім.
+     */
+    const preorders = await sweepPreorderDeals(createServiceClient(), 5)
+      .catch(e => ({ checked: 0, moved: 0, errors: [String(e)] }))
+
+    await logCronRun(createServiceClient(), 'webhooks', startedAt, { ...result, preorders })
 
     // Раз на годину прибираємо історію: журнал звернень при 120 запитах за
     // хвилину — це 170 тисяч рядків на добу, і без чистки вони лишались би
@@ -31,7 +41,7 @@ export async function GET(request: NextRequest) {
       await createServiceClient().rpc('prune_integration_history')
     }
 
-    return NextResponse.json({ ok: true, ...result })
+    return NextResponse.json({ ok: true, ...result, preorders })
   } catch (e) {
     await logCronRun(createServiceClient(), 'webhooks', startedAt, null, String(e))
     return NextResponse.json({ ok: false, error: String(e) }, { status: 500 })

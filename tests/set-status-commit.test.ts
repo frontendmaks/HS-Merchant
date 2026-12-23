@@ -11,7 +11,10 @@ vi.mock('next/server', async orig => ({
   ...(await orig<typeof import('next/server')>()),
   after: (fn: () => unknown) => { void fn() },
 }))
-vi.mock('@/lib/set-fresh-deal', () => ({ freshDealForSet: mocks.freshDealForSet }))
+vi.mock('@/lib/set-fresh-deal', async orig => ({
+  ...(await orig<typeof import('@/lib/set-fresh-deal')>()),
+  freshDealForSet: mocks.freshDealForSet,
+}))
 vi.mock('@/lib/bitrix-deal', () => ({
   updateDealChecked: mocks.updateDealChecked,
   FIELD: { boxNumber: 'UF_CRM_1607510002583', orderKey: 'UF_ORDER_KEY' },

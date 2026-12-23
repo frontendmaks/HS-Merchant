@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const calls: { method: string; params: Record<string, unknown> }[] = []
 let dealFields: Record<string, unknown> = {}
+/** Коли угоди різні — ключ за номером угоди */
+let dealsById: Record<number, Record<string, unknown>> = {}
 
 vi.mock('@/lib/bitrix', () => ({
   bitrix: vi.fn(async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })
-    if (method === 'crm.deal.get') return dealFields
+    if (method === 'crm.deal.get') return dealsById[Number(params.ID)] ?? dealFields
     if (method === 'crm.deal.add') return 900001
     return true
   }),
@@ -23,7 +25,7 @@ vi.mock('@/lib/set-items', () => ({
   putSetRow: vi.fn(async () => {}),
 }))
 
-import { freshDealForSet, manualKey } from '@/lib/set-fresh-deal'
+import { freshDealForSet, manualKey, needsFreshDeal, isPreorderDeal, sweepPreorderDeals } from '@/lib/set-fresh-deal'
 
 const updates: Record<string, unknown>[] = []
 
@@ -51,6 +53,7 @@ beforeEach(() => {
   updates.length = 0
   updateDealChecked.mockClear()
   dealFields = { TITLE: 'Передзамовлення Марина - Різдвяний сет', CONTACT_ID: 77, UF_ORDER_KEY: 'BX-205339' }
+  dealsById = {}
 })
 
 describe('сет переїжджає на свіжу угоду', () => {
@@ -98,5 +101,82 @@ describe('сет переїжджає на свіжу угоду', () => {
 
     expect(deal).toBeUndefined()
     expect(calls.length).toBe(0)
+  })
+
+  it('передзамовлення без сету теж переїжджає, з власними позиціями', async () => {
+    const title = 'Передзамовлення Оксана - Великодній кошик'
+    dealFields = { TITLE: title, UF_ORDER_KEY: '976660' }
+    const { deal } = await freshDealForSet(fakeDb({ ...ORDER, deal_title: title }), 'o1')
+
+    expect(deal?.created).toBe(true)
+    expect(calls.some(c => c.method === 'crm.deal.productrows.get')).toBe(true)
+  })
+})
+
+describe('кого 1С не бачить', () => {
+  it('передзамовлення впізнається і за сетом, і за назвою', () => {
+    expect(isPreorderDeal('Передзамовлення Марія - Різдвяний сет')).toBe(true)
+    expect(isPreorderDeal('передзамовлення Оксана - кошик')).toBe(true)
+    expect(isPreorderDeal('Замовлення з сайту №978642')).toBe(false)
+  })
+
+  it('свіжа угода потрібна лише передзамовленню з чужим ключем', () => {
+    const set = 'Передзамовлення Марія - Різдвяний сет'
+    expect(needsFreshDeal('BX-204449', set)).toBe(true)
+    expect(needsFreshDeal('976660', set)).toBe(true)
+    expect(needsFreshDeal('', set)).toBe(true)
+    expect(needsFreshDeal('МР-24.12-1', set)).toBe(false)
+    expect(needsFreshDeal('wc_order_abc', set)).toBe(false)
+    /* Звичайне замовлення з сайту 1С бачить і так — його не чіпаємо */
+    expect(needsFreshDeal('BX-204657', 'Замовлення з сайту')).toBe(false)
+  })
+})
+
+
+describe('сторож передзамовлень', () => {
+  /** Список замовлень, які вже комплектуються */
+  function sweepDb(rows: Record<string, unknown>[], order: Record<string, unknown>) {
+    return {
+      from: () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const q: any = {
+          select: () => q,
+          eq: () => q,
+          gte: () => q,
+          not: () => q,
+          limit: async () => ({ data: rows }),
+          maybeSingle: async () => ({ data: order }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+        }
+        return q
+      },
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any
+  }
+
+  it('переводить на свіжу угоду те, чого 1С не бачить, і лишає решту', async () => {
+    dealsById = {
+      301: { TITLE: 'Передзамовлення Марія - Різдвяний сет', UF_ORDER_KEY: 'BX-301' },
+      302: { TITLE: 'Передзамовлення Таня - Різдвяний сет', UF_ORDER_KEY: 'МР-24.12-2' },
+      303: { TITLE: 'Замовлення з сайту', UF_ORDER_KEY: 'wc_order_z' },
+    }
+    const rows = [
+      { id: 'a', deal_title: 'Передзамовлення Марія - Різдвяний сет', bitrix_deal_id: 301 },
+      { id: 'b', deal_title: 'Передзамовлення Таня - Різдвяний сет', bitrix_deal_id: 302 },
+      { id: 'c', deal_title: 'Замовлення з сайту', bitrix_deal_id: 303 },
+    ]
+    const order = {
+      external_id: 'BX-301', bitrix_deal_id: 301,
+      deal_title: 'Передзамовлення Марія - Різдвяний сет',
+      manual_number: 5, delivery_date: '2026-12-24', total: 3290, set_pieces: null,
+    }
+
+    const res = await sweepPreorderDeals(sweepDb(rows, order), 5)
+
+    /* У роботу беремо лише передзамовлення, і переводимо лише те, що з чужим ключем */
+    expect(res.checked).toBe(2)
+    expect(res.moved).toBe(1)
+    expect(res.errors).toEqual([])
+    expect(updateDealChecked).toHaveBeenCalledWith(900001, { STAGE_ID: 'C1:PREPAYMENT_INVOICE' })
   })
 })

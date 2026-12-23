@@ -23,6 +23,24 @@ import { FIELD, updateDealChecked } from '@/lib/bitrix-deal'
 import { setPieces, setProductOf } from '@/lib/order-sets'
 import { setCard, putSetRow } from '@/lib/set-items'
 
+/**
+ * Ключі, які обмін із 1С уміє розв'язати.
+ *
+ * `wc_order_…` — замовлення з сайту: воно в 1С уже є, бо сайт передає
+ * його туди сам. `МР-…` — наше ручне: по ньому 1С заводить нове.
+ * Решта — передзамовлення й угоди, заведені в самому Бітріксі: для 1С
+ * їх не існує, скільки б у них не стояло товару й суми.
+ */
+const KNOWN_KEY = /^(wc_order_|МР-)/
+
+/** Чи ця угода — передзамовлення: сет або будь-яке інше */
+export const isPreorderDeal = (title: string | null | undefined): boolean =>
+  setProductOf(title) != null || /^\s*передзамовлення/iu.test(title ?? '')
+
+/** Чи 1С побачить цю угоду, чи їй потрібна свіжа */
+export const needsFreshDeal = (key: string, title: string | null | undefined): boolean =>
+  isPreorderDeal(title) && !KNOWN_KEY.test(key)
+
 type Service = ReturnType<typeof createServiceClient>
 
 /** «2026-12-24» → «24.12»: так дату пишуть у ключі ручного замовлення */
@@ -69,7 +87,7 @@ export async function freshDealForSet(
     delivery_date: string | null; total: number | null; set_pieces: number | null
   } | null
 
-  if (!order || !setProductOf(order.deal_title)) return {}
+  if (!order || !isPreorderDeal(order.deal_title)) return {}
   const oldId = Number(order.bitrix_deal_id ?? 0)
   if (!oldId) return {}
 
@@ -81,8 +99,10 @@ export async function freshDealForSet(
   const old = await bitrix<Record<string, unknown>>('crm.deal.get', { ID: oldId })
   const oldKey = String(old?.[FIELD.orderKey] ?? '')
 
-  /* Угода вже ручна: 1С її бачить, друга тут тільки нашкодила б */
-  if (oldKey.startsWith('МР-')) return { deal: { dealId: oldId, created: false } }
+  /* 1С цю угоду вже бачить — друга тут тільки нашкодила б */
+  if (!needsFreshDeal(oldKey, order.deal_title)) {
+    return { deal: { dealId: oldId, created: false } }
+  }
 
   const key = manualKey(order.delivery_date, order.manual_number)
   const fields: Record<string, unknown> = Object.fromEntries(
@@ -109,10 +129,25 @@ export async function freshDealForSet(
    * Угода без позицій — це нуль у сумі й порожнє місце там, де
    * комплектація шукає, що класти в ящик.
    */
-  const product = setProductOf(order.deal_title) as string
-  const { card, error: cardError } = await setCard(service, product)
-  if (card) {
-    await putSetRow(dealId, card, setPieces(order))
+  const product = setProductOf(order.deal_title)
+  let carried: string | undefined
+  if (product) {
+    const { card, error } = await setCard(service, product)
+    if (card) await putSetRow(dealId, card, setPieces(order))
+    else carried = error
+  } else {
+    /* Не сет — переносимо те, що стояло в старій угоді */
+    const rows = await bitrix<Record<string, unknown>[]>('crm.deal.productrows.get', { ID: oldId })
+    if (rows?.length) {
+      await bitrix('crm.deal.productrows.set', {
+        id: dealId,
+        rows: rows.map(r => ({
+          PRODUCT_ID: r.PRODUCT_ID, PRODUCT_NAME: r.PRODUCT_NAME,
+          PRICE: r.PRICE, QUANTITY: r.QUANTITY,
+          MEASURE_CODE: r.MEASURE_CODE, MEASURE_NAME: r.MEASURE_NAME,
+        })),
+      })
+    }
   }
 
   await service.from('orders')
@@ -128,5 +163,46 @@ export async function freshDealForSet(
     STAGE_ID: 'C1:LOSE',
   })
 
-  return { deal: { dealId, created: true }, error: card ? undefined : cardError }
+  return { deal: { dealId, created: true }, error: carried }
+}
+
+/**
+ * Сторож: передзамовлення, яке вже комплектується, а 1С його не бачить.
+ *
+ * Статус міняють не лише в Мерчанті: його приносить і синхронізація з
+ * Бітрікса, коли стадію посунув менеджер. Такий переїзд проходить повз
+ * зміну статусу — і замовлення лишається з ключем, якого обмін не
+ * розв'язує. Тут воно знаходиться саме, без людини.
+ */
+export async function sweepPreorderDeals(
+  service: Service, limit = 5,
+): Promise<{ checked: number; moved: number; errors: string[] }> {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' })
+  const { data } = await service.from('orders')
+    .select('id, deal_title, bitrix_deal_id')
+    .eq('status', 'Комплектується')
+    .gte('delivery_date', today)
+    .not('bitrix_deal_id', 'is', null)
+    .limit(100)
+
+  const rows = (data ?? []) as { id: string; deal_title: string | null; bitrix_deal_id: number }[]
+  const preorders = rows.filter(o => isPreorderDeal(o.deal_title))
+  const out = { checked: preorders.length, moved: 0, errors: [] as string[] }
+
+  for (const o of preorders.slice(0, limit)) {
+    try {
+      const deal = await bitrix<Record<string, unknown>>('crm.deal.get', { ID: o.bitrix_deal_id })
+      if (!needsFreshDeal(String(deal?.[FIELD.orderKey] ?? ''), o.deal_title)) continue
+
+      const { deal: fresh, error } = await freshDealForSet(service, o.id)
+      if (error) out.errors.push(`${o.id}: ${error}`)
+      if (fresh?.created) {
+        await updateDealChecked(fresh.dealId, { STAGE_ID: 'C1:PREPAYMENT_INVOICE' })
+        out.moved++
+      }
+    } catch (e) {
+      out.errors.push(`${o.id}: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+  return out
 }
