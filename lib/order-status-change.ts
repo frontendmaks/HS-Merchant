@@ -18,6 +18,7 @@ import { orderSource } from '@/lib/order-source'
 import { acquireLease } from '@/lib/job-lease'
 import { drainOrderEffects } from '@/lib/order-effects'
 import { stageId } from '@/lib/bitrix-stages'
+import { setProductOf } from '@/lib/order-sets'
 
 const MAUDAU_STATUS_MAP: Record<string, string> = {
   'Нове': 'new_order',
@@ -76,7 +77,7 @@ export async function changeOrderStatus(input: StatusChange): Promise<NextRespon
 async function changeLocked({ id, status, actor }: StatusChange): Promise<NextResponse> {
   const supabase = createServiceClient()
   const { data: current, error: readError } = await supabase.from('orders')
-    .select('status, ttn, cancel_reason, is_paid, bitrix_deal_id, platform, external_id, updated_at, manual_number, delivery_date, customer_name')
+    .select('status, ttn, cancel_reason, is_paid, bitrix_deal_id, platform, external_id, updated_at, manual_number, delivery_date, customer_name, deal_title')
     .eq('id', id).single()
   if (readError || !current) return NextResponse.json({ success: false, error: 'Не вдалося прочитати замовлення' }, { status: 503 })
   // Derive platform/identifier from the database, never from the request body.
@@ -164,8 +165,28 @@ async function changeLocked({ id, status, actor }: StatusChange): Promise<NextRe
     } else if (orderSource(platform) === 'site') {
       // Статус замовлення з сайту — це стадія угоди. Якщо угоди немає,
       // міняти нічого: замовлення живе лише в нас
-      const dealId = current?.bitrix_deal_id as number | null
+      let dealId = current?.bitrix_deal_id as number | null
       const stage = stageId(status)
+
+      /*
+       * Сет їде на комплектацію свіжою угодою.
+       *
+       * Обмін із 1С бере угоду за ручним ключем і лише щойно створену:
+       * передзамовлення з сайту він не бачить зовсім, хоч би що в ньому
+       * стояло. Доти кожен сет доводилось заводити в 1С руками.
+       */
+      if (dealId && stage === stageId('Комплектується')
+          && setProductOf(current.deal_title as string | null)) {
+        const { freshDealForSet } = await import('@/lib/set-fresh-deal')
+        const { deal, error } = await freshDealForSet(supabase, id)
+        if (deal) dealId = deal.dealId
+        if (error) {
+          /* Перешкода на цьому кроці не привід лишити замовлення без
+             статусу: склад працює й з Бітрікса, а слід лишиться в журналі */
+          console.error('свіжа угода для сету:', error)
+          await supabase.from('orders').update({ bitrix_error: error }).eq('id', id)
+        }
+      }
 
       if (dealId && stage) {
         /*
