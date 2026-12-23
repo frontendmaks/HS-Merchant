@@ -105,6 +105,30 @@ export async function freeNumber(
 }
 
 /**
+ * Хто вже тримає цей номер того дня, крім названого замовлення.
+ *
+ * Номер ящика — єдине, чим склад, комірник і кур'єр називають
+ * замовлення вголос. Два ящики під одним числом означають, що комусь
+ * приїде чуже: 19 жовтня таких пар було три.
+ *
+ * Скасоване замовлення номера не тримає: ящика з ним не буде.
+ */
+export async function numberHeldByOther(
+  service: Service,
+  { date, number, exceptOrderId }: { date: string; number: number; exceptOrderId?: string | null },
+): Promise<{ external_id: string | null; customer_name: string | null } | null> {
+  const { data } = await service.from('orders')
+    .select('id, external_id, customer_name')
+    .eq('delivery_date', date).eq('manual_number', number)
+    .neq('status', 'Скасовано')
+    .limit(5)
+
+  const rows = (data ?? []) as { id: string; external_id: string | null; customer_name: string | null }[]
+  const other = rows.find(o => o.id !== exceptOrderId)
+  return other ? { external_id: other.external_id, customer_name: other.customer_name } : null
+}
+
+/**
  * Записує номер, який прийшов не від нас.
  *
  * Номер ящика ставлять і в 1С — і тоді він приїжджає до нас уже на
