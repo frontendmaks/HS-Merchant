@@ -594,6 +594,10 @@ interface Variant {
   within?: string
 }
 
+/** Частина адреси, що називає вулицю, а не населений пункт */
+const STREET_IN_PART =
+  /(^|\s)(вул|вулиця|просп|проспект|пров|провулок|площа|дорога|набережна|бульвар)(?![\p{L}])/iu
+
 /** Населені пункти, які ми возимо: за ними впізнаємо місто в адресі */
 const PLACES = [
   'львів', 'брюховичі', 'винники', 'сокільники', 'зимна вода', 'рудно',
@@ -616,10 +620,21 @@ const CITY_IN_ADDRESS = new RegExp(PLACES.join('|'), 'i')
  * не можемо — інакше відкинули б усі відповіді поспіль.
  */
 export function placeInAddress(address: string): string | null {
-  for (const part of address.split(',').map(p => p.trim()).filter(Boolean)) {
-    if (PLACES.includes(part.toLowerCase())) return part
-  }
-  return null
+  /* Частини, які називають місце: не вулиця й не номер будинку */
+  const places = address.split(',').map(p => p.trim()).filter(Boolean)
+    .filter(part => !STREET_IN_PART.test(part) && !/^\d{1,4}\s*[а-яіїєґa-z]?$/iu.test(part))
+
+  /*
+   * Тільки коли місце в адресі одне.
+   *
+   * Сайт пише «м.Львів, Сокільники, вулиця Сковороди, 48»: місто зі
+   * списку складів, а далі село, куди насправді їхати. Вимагати тут
+   * Львова означало б відкинути правильну відповідь із Сокільник —
+   * а вгадувати, котра з двох назв головна, ми не беремось. Коли ж
+   * місце назване одне, воно й має бути в відповіді.
+   */
+  if (places.length !== 1) return null
+  return PLACES.includes(places[0].toLowerCase()) ? places[0] : null
 }
 
 export function queryVariants(address: string): Variant[] {
