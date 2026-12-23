@@ -101,6 +101,30 @@ export const setFilter = (product: string) => `deal_title.ilike."*${product}*"`
 /** Відбір усіх заявок на сети — для спільної вкладки «Сети» */
 export const ANY_SET_FILTER = SET_PRODUCTS.map(setFilter).join(',')
 
+/**
+ * Статуси, за яких сет уже ведуть як звичайне замовлення.
+ *
+ * Такий сет у чергу обдзвону вертатись не має: про нього вже говорили,
+ * номер ящика видали, бланк пішов на склад. 23 грудня п'ять сетів
+ * довелось перезавести свіжими угодами, щоб їх побачила 1С, — і кожен
+ * тут же виринув у «Обдзвонити» вдруге, поряд із живими заявками.
+ */
+export const SET_IN_WORK = new Set([
+  'Комплектується', 'Спаковано', 'В дорозі', 'Виконано', 'Повернено',
+])
+
+/**
+ * Чи цю заявку ще обдзвонюють.
+ *
+ * Номер ящика — найнадійніша ознака опрацьованого: його видають лише
+ * підтвердженому сету, і він лишається за ним, хоч би скільки разів
+ * угоду потім перезаводили.
+ */
+export const setAwaitingCall = (o: {
+  status?: string | null
+  manual_number?: number | null
+}): boolean => o.manual_number == null && !SET_IN_WORK.has(o.status ?? '')
+
 export type CallStatus = 'no_answer' | 'confirmed' | 'declined'
 
 export const CALL_LABEL: Record<CallStatus, string> = {
