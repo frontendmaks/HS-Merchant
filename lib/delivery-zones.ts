@@ -531,6 +531,45 @@ export function withoutGivenName(address: string): string | null {
 }
 
 /**
+ * Звання перед прізвищем, яке джерела то пишуть, то ні.
+ *
+ * Сайт пише «вулиця Гетьмана Мазепи», мапа — «вулиця Гетьмана Івана
+ * Мазепи», а в сусідньому селі є просто «вулиця Гетьмана Мазепи», і
+ * геокодер упевнено віддає село: там назва збігається слово в слово.
+ * Без звання лишається саме прізвище — те, що справді називає вулицю, —
+ * і відповідь знаходиться там, де треба.
+ *
+ * Перелік тримаємо коротким і тільки зі звань: «Героїв УПА» без «Героїв»
+ * стало б зовсім іншою назвою.
+ */
+const TITLES = new Set([
+  'гетьмана', 'князя', 'короля', 'митрополита', 'патріарха', 'владики',
+  'генерала', 'полковника', 'отамана', 'адмірала', 'маршала',
+  'отця', 'святого', 'святої', 'блаженного',
+  'академіка', 'професора', 'доктора',
+])
+
+/** «вулиця Гетьмана Мазепи» → «вулиця Мазепи»; null, якщо звання немає */
+export function withoutTitle(address: string): string | null {
+  const parts = address.split(',').map(p => p.trim())
+  let changed = false
+
+  const rebuilt = parts.map(part => {
+    const words = part.split(/\s+/).filter(Boolean)
+    const type = words.length && STREET_WORD.test(words[0]) ? words[0] : null
+    const name = type ? words.slice(1) : words
+
+    if (name.length < 2) return part
+    if (!TITLES.has(name[0].toLowerCase())) return part
+
+    changed = true
+    return [type, ...name.slice(1)].filter(Boolean).join(' ')
+  })
+
+  return changed ? rebuilt.join(', ') : null
+}
+
+/**
  * Чому цей збіг приблизний — своїми словами, а не загальною фразою.
  *
  * Раніше будь-яке приблизне прочитання діставало підпис «зона визначена за
@@ -555,9 +594,39 @@ interface Variant {
   within?: string
 }
 
+/** Населені пункти, які ми возимо: за ними впізнаємо місто в адресі */
+const PLACES = [
+  'львів', 'брюховичі', 'винники', 'сокільники', 'зимна вода', 'рудно',
+  'малехів', 'солонка', 'пустомити', 'сихів',
+]
+
+const CITY_IN_ADDRESS = new RegExp(PLACES.join('|'), 'i')
+
+/**
+ * Місто, назване в самій адресі, — і саме як окрема її частина.
+ *
+ * Потрібне, щоб відкинути відповідь із чужого села. «Львів, вулиця
+ * Гетьмана Мазепи, 2а» геокодер упевнено віддавав у Зубрі: вулиця з
+ * такою назвою є і там, і будинок 2-А на ній теж є. Відповідь виглядала
+ * точною — з номером будинку, — і замовлення №50 за 23 грудня поїхало
+ * зі складу Санта замість АС 2, бо точка лягла в зону Зубри.
+ *
+ * Беремо саме частину між комами, а не підрядок: «вулиця Стрийська, 30,
+ * с. Сокільники» має місто третьою частиною, і першу ми за місто взяти
+ * не можемо — інакше відкинули б усі відповіді поспіль.
+ */
+export function placeInAddress(address: string): string | null {
+  for (const part of address.split(',').map(p => p.trim()).filter(Boolean)) {
+    if (PLACES.includes(part.toLowerCase())) return part
+  }
+  return null
+}
+
 export function queryVariants(address: string): Variant[] {
   const a = tidyAddress(address)
-  const mentionsCity = /львів|брюховичі|винники|сокільники|зимна вода|рудно|малехів|солонка|пустомити|сихів/i.test(a)
+  const mentionsCity = CITY_IN_ADDRESS.test(a)
+  /** Місто, назване в самій адресі, — у його межах і має бути відповідь */
+  const named = placeInAddress(a)
 
   const city = (q: string) => (mentionsCity ? q : `Львів, ${q}`)
 
@@ -625,6 +694,7 @@ export function queryVariants(address: string): Variant[] {
    * про будинок, а не «десь на вулиці».
    */
   const bySurname = withoutGivenName(a)
+  const byTitle = withoutTitle(a)
 
   /**
    * Адреса до номера будинку — решта хвоста відкидається.
@@ -670,7 +740,7 @@ export function queryVariants(address: string): Variant[] {
    * Вона точна за змістом: номер будинку на місці. Але назва вже не та,
    * яку написали, тож пробуємо її лише тоді, коли написане не знайшлося.
    */
-  const where = mentionsCity ? (settlement || 'Львів') : 'Львів'
+  const where = named ?? (mentionsCity ? (settlement || 'Львів') : 'Львів')
 
   const shortened: Variant[] = [
     ...(bySurname
@@ -680,13 +750,25 @@ export function queryVariants(address: string): Variant[] {
           within: where,
         }]
       : []),
+    ...(byTitle ? [{ query: city(byTitle), within: where }] : []),
     ...(tillHouse ? [{ query: city(tillHouse), within: where }] : []),
   ]
 
+  /*
+   * Приблизні прочитання теж тримаємо в межах названого міста.
+   *
+   * «Десь тут» означає «десь у цьому місті», а не «десь в області».
+   * Інакше остання спроба — «Львівська область, Львів, вулиця Гетьмана
+   * Мазепи, 2а» — знову приводила в Зубру, і склад ставився за нею,
+   * тільки вже з приміткою. Краще лишити оператора без складу, ніж із
+   * чужим: порожнє поле видно, а неправильний склад — ні.
+   */
+  const near = named ? { within: named } : {}
+
   const rough: Variant[] = [
     ...(streetOnly && streetOnly !== a
-      ? [{ query: city(streetOnly), vague: 'street' as const }] : []),
-    { query: `Львівська область, ${a}`, vague: 'area' as const },
+      ? [{ query: city(streetOnly), vague: 'street' as const, ...near }] : []),
+    { query: `Львівська область, ${a}`, vague: 'area' as const, ...near },
     ...(settlement && settlement !== a
       ? [{ query: `${settlement}, Львівська область`, vague: 'area' as const }] : []),
   ]
@@ -710,10 +792,19 @@ export function queryVariants(address: string): Variant[] {
     if (query.replace(/[^\p{L}]/gu, '').length < 4 || seen.has(query)) continue
     seen.add(query)
     if (wantsHouse && !asksHouse(query)) {
-      lostHouse.push({ query, approximate: true, vague: 'street' })
+      lostHouse.push({ query, approximate: true, vague: 'street', ...near })
       continue
     }
-    out.push({ query, approximate: false })
+    /*
+     * Відповідь має бути в місті, яке назвали в адресі.
+     *
+     * Однойменні вулиці є і в місті, і в селах довкола, і геокодер
+     * вибирає між ними не на нашу користь: на «Львів, вулиця Гетьмана
+     * Мазепи, 2а» він віддає Зубру — з номером будинку, тобто
+     * відповідь на вигляд точну. Перевіряємо лише там, де місто
+     * назване прямо; де його не назвали, вимагати нема чого.
+     */
+    out.push({ query, approximate: false, ...(named ? { within: named } : {}) })
   }
   /*
    * Скорочена назва стоїть між точними й приблизними.
@@ -802,7 +893,7 @@ export function sameStreet(address: string, display: string | null | undefined):
  * записи кешу з нижчою версією перепитуються, замість того щоб вічно
  * повертати координати, знайдені за старим правилом.
  */
-const RESOLVER_VERSION = 11
+const RESOLVER_VERSION = 14
 
 async function remember(
   service: Service,
