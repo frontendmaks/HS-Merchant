@@ -3,10 +3,10 @@ const mocks = vi.hoisted(() => ({ bitrix: vi.fn(), claimed: false, state: 'sendi
 vi.mock('@/lib/bitrix', () => ({ bitrix: mocks.bitrix }))
 import { sendOrderSheet } from '@/lib/bitrix-chat'
 
-function fakeDb() {
+function fakeDb(order: Record<string, unknown> = {}) {
   return { rpc: mocks.rpc, from: (table: string) => {
     const q = { select: () => q, eq: () => q, update: () => q,
-      single: async () => ({ data: { warehouse: 'Warehouse', share_token: 'token', manual_number: 42, chat_sent_at: null }, error: null }),
+      single: async () => ({ data: { warehouse: 'Warehouse', share_token: 'token', manual_number: 42, chat_sent_at: null, ...order }, error: null }),
       maybeSingle: async () => ({ data: table === 'warehouse_chats' ? { dialog_id: 'chat1' } : {}, error: null }),
     }; return q
   } } as unknown as Parameters<typeof sendOrderSheet>[0]
@@ -37,4 +37,16 @@ it('recovers a confirmed send when the old process missed updating orders', asyn
   mocks.claimed = true; mocks.state = 'sent'
   expect(await sendOrderSheet(fakeDb(), 'order')).toEqual({ ok: true })
   expect(mocks.bitrix).not.toHaveBeenCalled()
+})
+
+it('сет у чаті зветься сетом — склад упізнає його, не відкриваючи бланк', async () => {
+  await sendOrderSheet(fakeDb({ deal_title: 'Передзамовлення Марія - Різдвяний сет' }), 'order')
+  expect(mocks.bitrix).toHaveBeenCalledWith('im.message.add',
+    expect.objectContaining({ MESSAGE: expect.stringContaining('СЕТ №42: ') }))
+})
+
+it('звичайне замовлення лишається замовленням', async () => {
+  await sendOrderSheet(fakeDb({ deal_title: 'Замовлення з сайту' }), 'order')
+  expect(mocks.bitrix).toHaveBeenCalledWith('im.message.add',
+    expect.objectContaining({ MESSAGE: expect.stringContaining('Замовлення №42: ') }))
 })
