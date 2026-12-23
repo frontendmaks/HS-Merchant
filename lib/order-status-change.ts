@@ -18,7 +18,7 @@ import { orderSource } from '@/lib/order-source'
 import { acquireLease } from '@/lib/job-lease'
 import { drainOrderEffects } from '@/lib/order-effects'
 import { stageId } from '@/lib/bitrix-stages'
-import { setProductOf } from '@/lib/order-sets'
+import { isPreorderDeal } from '@/lib/set-fresh-deal'
 
 const MAUDAU_STATUS_MAP: Record<string, string> = {
   'Нове': 'new_order',
@@ -171,14 +171,19 @@ async function changeLocked({ id, status, actor }: StatusChange): Promise<NextRe
       const stage = stageId(status)
 
       /*
-       * Сет їде на комплектацію свіжою угодою.
+       * Передзамовлення їде на комплектацію свіжою угодою.
        *
-       * Обмін із 1С бере угоду за ручним ключем і лише щойно створену:
-       * передзамовлення з сайту він не бачить зовсім, хоч би що в ньому
-       * стояло. Доти кожен сет доводилось заводити в 1С руками.
+       * Обмін із 1С бере угоду за ключем: замовлення з сайту
+       * («wc_order_…») в 1С уже є, ручне («МР-…») вона заводить сама, а
+       * передзамовлення — ні те, ні те: для 1С його не існує, хоч би
+       * що в ньому стояло. Доти кожен такий ящик заводили руками.
+       *
+       * Правило не про сети: сет лише перший, на кому це спіткнулись.
+       * Будь-яке інше передзамовлення — святкове, акційне, завтрашнє —
+       * потрапляє в ту саму пастку.
        */
       if (dealId && stage === stageId('Комплектується')
-          && setProductOf(current.deal_title as string | null)) {
+          && isPreorderDeal(current.deal_title as string | null)) {
         const { freshDealForSet } = await import('@/lib/set-fresh-deal')
         const { deal, error } = await freshDealForSet(supabase, id)
         if (deal) dealId = deal.dealId

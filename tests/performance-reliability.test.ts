@@ -10,7 +10,10 @@ vi.mock('next/server', async importOriginal => ({
   ...await importOriginal<typeof import('next/server')>(), after: mock.after,
 }))
 vi.mock('@/lib/job-lease', () => ({ acquireLease: mock.lease }))
-vi.mock('@/lib/bitrix-deal', () => ({ updateDealChecked: mock.update }))
+vi.mock('@/lib/bitrix-deal', async orig => ({
+  ...(await orig<typeof import('@/lib/bitrix-deal')>()),
+  updateDealChecked: mock.update,
+}))
 vi.mock('@/lib/order-effects', () => ({ drainOrderEffects: vi.fn() }))
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({
   rpc: mock.rpc,

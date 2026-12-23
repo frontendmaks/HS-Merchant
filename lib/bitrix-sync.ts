@@ -19,7 +19,7 @@ import {
   bareName, specFromAttr, unitFromRow, needsOwnQuery, type Spec,
 } from '@/lib/catalog-match'
 import { slotLabel } from '@/lib/bitrix-slots'
-import { noteExternalNumber } from '@/lib/number-register'
+import { noteExternalNumber, numberHeldByOther } from '@/lib/number-register'
 import { onStatusChanged } from '@/lib/bitrix-chat'
 import { logOrderEvent } from '@/lib/order-events'
 import { broadcastOrderChange } from '@/lib/order-broadcast'
@@ -770,9 +770,33 @@ async function syncSiteOrdersUnlocked(
            * нічого: замовлення доходило до комплектації, а комірник його не
            * бачив. Ручний прийом токен видавав, синхронізація — ні.
            */
+          /*
+           * Чужого номера нове замовлення не бере.
+           *
+           * Номер ящика приїжджає в полі угоди, і те саме число може
+           * стояти в угоді, яку ми щойно загасили при переїзді сету на
+           * свіжу. Тоді синхронізація заводила другий рядок із тим
+           * самим номером — і на складі два ящики називались однаково.
+           *
+           * Число лишається за тим, хто його вже тримає; новий рядок
+           * приходить без номера, і видно, що номера в нього нема.
+           */
+          const fresh = { ...fields } as Record<string, unknown>
+          if (fields.manual_number != null && fields.delivery_date) {
+            const taken = await numberHeldByOther(service, {
+              date: fields.delivery_date as string,
+              number: Number(fields.manual_number),
+            })
+            if (taken) {
+              fresh.manual_number = null
+              result.notes = [...(result.notes ?? []),
+                `угода ${deal.ID}: №${fields.manual_number} уже за ${taken.external_id ?? 'іншим замовленням'}`]
+            }
+          }
+
           const { data: created, error } = await service
             .from('orders')
-            .insert({ ...fields, share_token: randomBytes(18).toString('base64url') })
+            .insert({ ...fresh, share_token: randomBytes(18).toString('base64url') })
             .select('id').single()
 
           if (created) {
@@ -780,16 +804,16 @@ async function syncSiteOrdersUnlocked(
             touched = created.id as string
             result.created++
 
-            if (fields.manual_number != null && fields.delivery_date) {
+            if (fresh.manual_number != null && fields.delivery_date) {
               await noteExternalNumber(service, {
                 date: fields.delivery_date,
-                number: Number(fields.manual_number),
+                number: Number(fresh.manual_number),
                 orderId: created.id as string,
                 customerName: fields.customer_name ?? null,
               })
               await noteNumberInSheet(service, {
                 date: fields.delivery_date,
-                number: Number(fields.manual_number),
+                number: Number(fresh.manual_number),
                 customerName: fields.customer_name ?? '',
               })
             }
