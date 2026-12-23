@@ -80,6 +80,8 @@ async function changeLocked({ id, status, actor }: StatusChange): Promise<NextRe
     .select('status, ttn, cancel_reason, is_paid, bitrix_deal_id, platform, external_id, updated_at, manual_number, delivery_date, customer_name, deal_title')
     .eq('id', id).single()
   if (readError || !current) return NextResponse.json({ success: false, error: 'Не вдалося прочитати замовлення' }, { status: 503 })
+  /* Мітка, з якою звіряється запис статусу: наші ж правки нижче її зрушують */
+  let expectedAt = current.updated_at as string
   // Derive platform/identifier from the database, never from the request body.
   const platform = current.platform as string
   const external_id = (current.external_id as string) || ''
@@ -180,6 +182,18 @@ async function changeLocked({ id, status, actor }: StatusChange): Promise<NextRe
         const { freshDealForSet } = await import('@/lib/set-fresh-deal')
         const { deal, error } = await freshDealForSet(supabase, id)
         if (deal) dealId = deal.dealId
+        /*
+         * Переїзд на свіжу угоду — наша ж правка замовлення, і мітку
+         * часу вона зрушує. Запис статусу звіряє саме цю мітку й на
+         * розбіжності відмовляється зберігати: угода в Бітріксі вже
+         * комплектувалась, а в Мерчанті лишалось передзамовлення й
+         * бланк на склад не йшов. Тому читаємо мітку заново.
+         */
+        if (deal?.created) {
+          const { data: again } = await supabase.from('orders')
+            .select('updated_at').eq('id', id).maybeSingle()
+          if (again?.updated_at) expectedAt = again.updated_at as string
+        }
         if (error) {
           /* Перешкода на цьому кроці не привід лишити замовлення без
              статусу: склад працює й з Бітрікса, а слід лишиться в журналі */
@@ -295,6 +309,10 @@ async function changeLocked({ id, status, actor }: StatusChange): Promise<NextRe
         await supabase.from('orders')
           .update({ manual_number: number, cancel_reason: null, moved_to_order_id: null })
           .eq('id', id)
+        /* Та сама мітка часу: номер ми щойно вписали самі */
+        const { data: again } = await supabase.from('orders')
+          .select('updated_at').eq('id', id).maybeSingle()
+        if (again?.updated_at) expectedAt = again.updated_at as string
         if (current.bitrix_deal_id) {
           const { updateDealChecked, FIELD } = await import('@/lib/bitrix-deal')
           await updateDealChecked(Number(current.bitrix_deal_id), {
@@ -309,7 +327,7 @@ async function changeLocked({ id, status, actor }: StatusChange): Promise<NextRe
   }
 
   const { data: committed, error: commitError } = await supabase.rpc('merchant_commit_status', {
-    p_order_id: id, p_expected_at: current.updated_at, p_status: status, p_actor: actor,
+    p_order_id: id, p_expected_at: expectedAt, p_status: status, p_actor: actor,
   })
   if (commitError) return NextResponse.json({ success: false,
     error: 'Не вдалося зберегти результат. Оновіть список перед повторною спробою' }, { status: 503 })
