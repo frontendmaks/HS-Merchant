@@ -643,6 +643,23 @@ async function syncSiteOrdersUnlocked(
             await saveRows(service, existing.id as string, rows, Number(deal.ID))
           }
 
+          /*
+           * Стадію змінили в Бітріксі — кабінет покупця має знати теж.
+           *
+           * Статус міняють частіше саме там: оператор веде замовлення в
+           * CRM, а Мерчант лише дізнається про це. Якби перенос на сайт
+           * висів тільки на нашій кнопці, кабінет оновлювався б хіба
+           * вряди-годи.
+           */
+          if (existing.status !== status) {
+            try {
+              const { pushStatusToSite } = await import('@/lib/site-status')
+              await pushStatusToSite(service, existing.id as string)
+            } catch (e) {
+              console.error('site status failed:', e instanceof Error ? e.message : e)
+            }
+          }
+
           /**
            * Дату перенесли в Бітріксі — номер має переїхати в журналі.
            *

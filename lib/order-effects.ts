@@ -29,6 +29,20 @@ async function perform(id: string, status: string, eventId: string): Promise<voi
   if (current?.status !== status) return
   const result = await onStatusChanged(supabase, id, status)
   if (result.error) throw new Error(result.error)
+
+  /*
+   * Той самий стан — і в кабінеті покупця на сайті.
+   *
+   * Робиться після решти: лист складу й картка на дошці важливіші за
+   * напис у кабінеті, і невдача на сайті не має спиняти ні те, ні те.
+   */
+  try {
+    const { pushStatusToSite } = await import('@/lib/site-status')
+    const sent = await pushStatusToSite(supabase, id)
+    if (sent.error) console.error('site status failed:', sent.error)
+  } catch (e) {
+    console.error('site status failed:', e instanceof Error ? e.message : e)
+  }
   /*
    * Скасування клієнт має почути від нас, а не здогадатись із того, що
    * ніхто не приїхав. Причину не переказуємо: вона наша, внутрішня, і
