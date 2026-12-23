@@ -428,13 +428,36 @@ export default async function SiteOrdersPage({
         ? setsLive.filter(o => dayOf(o) === setday)
         : setsLive
 
+  /*
+   * «Усі» — це все цього дня, а не все взагалі.
+   *
+   * Нову Пошту й замовлення без дня ми навмисне показуємо з будь-якого
+   * дня: інакше вони губляться, і саме так півсотні пролежали
+   * непоміченими. Але в тих із них, хто день таки має, день свій: у
+   * «Усіх» на 24 грудня стояли посилки, підписані 23 грудня, і це
+   * читалось як помилка дня.
+   *
+   * Тож чужий день у денну купу не йде. Свою вкладку — «Нова Пошта»,
+   * «Швидка доставка» — він не покидає: там день у рядку видно, і
+   * звідти замовлення нікуди не дінеться.
+   */
+  const strayDay = new Set(dayless
+    .filter(o => !seenIds.has(o.id) && o.delivery_date)
+    .map(o => o.id))
+  const fits = (f: { key: string }, o: Row) =>
+    f.key !== 'all' || !strayDay.has(o.id)
+
   const tabs = FUNNEL.map(f => ({
     key: f.key, label: f.label,
-    count: f.key === 'sets' ? setsLive.length : scoped.filter(f.match).length,
+    count: f.key === 'sets'
+      ? setsLive.length
+      : scoped.filter(o => f.match(o) && fits(f, o)).length,
   }))
 
   const matcher = FUNNEL.find(f => f.key === stage) ?? FUNNEL[0]
-  const orders = matcher.key === 'sets' ? setsPicked : scoped.filter(matcher.match)
+  const orders = matcher.key === 'sets'
+    ? setsPicked
+    : scoped.filter(o => matcher.match(o) && fits(matcher, o))
   const pageCount = Math.max(1, Math.ceil(orders.length / 50))
   const page = Math.min(pageCount, Math.max(1, Number(pageParam) || 1))
   const visibleOrders = orders.slice((page - 1) * 50, page * 50)
