@@ -43,6 +43,17 @@ export const DEFAULTS = {
   site_url: 'https://halytska-svizhyna.ua' as string,
   /** Телефон відділу доставки — його бот дає клієнтові */
   delivery_phone: '0 800 300 262' as string,
+  /**
+   * Чи переносити статус замовлення на сайт, у кабінет покупця.
+   *
+   * «off» — не переносити, «test» — лише для телефонів зі списку нижче,
+   * «all» — для всіх. Починаємо з «test»: поки сайт сам пише покупцеві
+   * листи на частину станів, бачити це має той, хто налаштовує, а не
+   * клієнти.
+   */
+  site_status_push: 'off' as 'off' | 'test' | 'all',
+  /** Чиї замовлення беруть участь у перевірці переносу статусів */
+  site_status_push_phones: [] as string[],
   /** Мітка, з якою бот приводить людей на сайт — щоб бачити, скільки їх */
   site_utm: 'utm_source=telegram&utm_medium=bot&utm_campaign=hs_delivery_bot' as string,
 } as const

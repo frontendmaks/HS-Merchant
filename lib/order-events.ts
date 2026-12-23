@@ -4,7 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 type Service = ReturnType<typeof createServiceClient>
 
 export type OrderEventType =
-  | 'status' | 'ttn' | 'cancel' | 'cancel_reason' | 'sync_status' | 'created' | 'items' | 'marketplace_push' | 'shipment' | 'operator_comment' | 'payment' | 'delivery_day' | 'set_call' | 'set_pieces' | 'warehouse' | 'not_duplicate'
+  | 'status' | 'ttn' | 'cancel' | 'cancel_reason' | 'sync_status' | 'created' | 'items' | 'marketplace_push' | 'shipment' | 'operator_comment' | 'payment' | 'delivery_day' | 'set_call' | 'set_pieces' | 'warehouse' | 'not_duplicate' | 'site_status'
 
 export const EVENT_META: Record<OrderEventType, { label: string; icon: string }> = {
   created:       { label: 'замовлення надійшло',   icon: '✚' },
@@ -23,6 +23,7 @@ export const EVENT_META: Record<OrderEventType, { label: string; icon: string }>
   set_pieces:    { label: 'уточнив кількість сетів', icon: '№' },
   warehouse:     { label: 'вказав склад вручну',    icon: '⌂' },
   not_duplicate: { label: 'підтвердив, що не дубль', icon: '⧉' },
+  site_status:   { label: 'оновив статус на сайті',  icon: '⇧' },
 }
 
 /** Who is acting, resolved from the session cookie. Null for cron/sync. */

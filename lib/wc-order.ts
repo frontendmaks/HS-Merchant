@@ -153,3 +153,98 @@ export async function wcCartHashes(dealIds: number[]): Promise<Map<number, strin
   }
   return out
 }
+
+/**
+ * Замовлення на сайті за угодою.
+ *
+ * Шукати за ключем угоди WooCommerce не вміє: `search` по `wc_order_…`
+ * не знаходить нічого. Зате кожне замовлення сайту несе в собі номер
+ * своєї угоди — поле `crm_deal_id`, те саме, за яким ми вже ловимо
+ * дублі кошика. Тож беремо замовлення того дня й шукаємо серед них
+ * своє: їх там близько шістдесяти, тобто одна сторінка.
+ *
+ * Вікно — доба в обидва боки від дня замовлення: сайт і Бітрікс
+ * рахують час по-різному, а замовлення, зроблене опівночі, не має
+ * загубитись через годинний пояс.
+ */
+export async function wcOrderOfDeal(
+  dealId: number,
+  orderKey: string | null,
+  aroundDate: string,
+): Promise<{ id: number; status: string; order_key: string } | null> {
+  if (!wcConfigured() || !dealId) return null
+
+  const day = new Date(`${aroundDate}T00:00:00Z`).getTime()
+  if (!Number.isFinite(day)) return null
+
+  const after = new Date(day - 86_400_000).toISOString().slice(0, 19)
+  const before = new Date(day + 2 * 86_400_000).toISOString().slice(0, 19)
+
+  for (let page = 1; page <= 3; page++) {
+    const url = `${WC_URL}/wp-json/wc/v3/orders?per_page=100&page=${page}`
+      + `&after=${after}&before=${before}&status=any`
+      + `&_fields=id,status,order_key,meta_data`
+      + `&consumer_key=${CK}&consumer_secret=${CS}`
+
+    const res = await fetch(url, { headers: WC_HEADERS, signal: AbortSignal.timeout(20_000) })
+    if (!res.ok) return null
+
+    const orders = await res.json() as {
+      id: number; status: string; order_key: string
+      meta_data?: { key?: string; value?: unknown }[]
+    }[]
+    if (!Array.isArray(orders) || !orders.length) return null
+
+    const mine = orders.find(o =>
+      String(o.meta_data?.find(m => m.key === 'crm_deal_id')?.value ?? '') === String(dealId)
+      || (!!orderKey && o.order_key === orderKey))
+
+    if (mine) return { id: mine.id, status: mine.status, order_key: mine.order_key }
+    if (orders.length < 100) return null
+  }
+  return null
+}
+
+/** Стан замовлення на сайті — коли номер уже відомий */
+export async function wcOrderStatus(id: number): Promise<string | null> {
+  if (!wcConfigured() || !id) return null
+  const url = `${WC_URL}/wp-json/wc/v3/orders/${id}?_fields=id,status`
+    + `&consumer_key=${CK}&consumer_secret=${CS}`
+  const res = await fetch(url, { headers: WC_HEADERS, signal: AbortSignal.timeout(20_000) })
+  if (!res.ok) return null
+  const order = await res.json() as { status?: string }
+  return order?.status ?? null
+}
+
+/**
+ * Поставити замовленню на сайті новий стан.
+ *
+ * Пишемо через POST: PUT на цьому сайті повертає сторінку з «403»
+ * замість відповіді — так захист перед WordPress обходиться з усім,
+ * що не схоже на браузер. WooCommerce приймає POST як оновлення.
+ */
+export async function wcSetStatus(
+  id: number,
+  status: string,
+): Promise<{ status: string } | { error: string }> {
+  if (!wcConfigured()) return { error: 'WooCommerce не налаштовано' }
+
+  const url = `${WC_URL}/wp-json/wc/v3/orders/${id}`
+    + `?consumer_key=${CK}&consumer_secret=${CS}`
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { ...WC_HEADERS, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const text = await res.text()
+    if (!res.ok) return { error: `${res.status}: ${text.slice(0, 200)}` }
+
+    const order = JSON.parse(text) as { status?: string }
+    return { status: order?.status ?? status }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
+}
