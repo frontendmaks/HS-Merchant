@@ -12,6 +12,7 @@
  */
 import { bitrix } from '@/lib/bitrix'
 import { createServiceClient } from '@/lib/supabase/service'
+import { setProductOf } from '@/lib/order-sets'
 
 /** Номер ящика в угоді — те саме поле, що заповнює й 1С */
 const BOX_NUMBER_FIELD = 'UF_CRM_1607510002583'
@@ -140,7 +141,7 @@ export async function sendOrderSheet(
   try {
     const { data: order } = await service
       .from('orders')
-      .select('warehouse, share_token, chat_sent_at, manual_number, external_id, bitrix_deal_id, auto_done_at, delivery_date, customer_name')
+      .select('warehouse, share_token, chat_sent_at, manual_number, external_id, bitrix_deal_id, auto_done_at, delivery_date, customer_name, deal_title')
       .eq('id', orderId).single()
 
     if (!order?.share_token) return { error: 'У замовлення немає бланка' }
@@ -282,9 +283,19 @@ export async function sendOrderSheet(
     }
 
     try {
+    /*
+     * Сет у чаті називається сетом.
+     *
+     * Для складу це інша робота: сет збирають з готового переліку, і
+     * серед десятків «Замовлення №…» його треба впізнати з першого
+     * погляду, а не відкривши бланк. Слово стоїть попереду числа —
+     * там, де око шукає.
+     */
+    const kind = setProductOf(order.deal_title as string | null) ? 'СЕТ' : 'Замовлення'
+
     await sendToChat(
       chat.dialog_id as string,
-      `Замовлення ${number}: ${base}/zamovlennya/${order.share_token}`.replace('  ', ' '),
+      `${kind} ${number}: ${base}/zamovlennya/${order.share_token}`.replace('  ', ' '),
     )
 
     } catch (e) {
