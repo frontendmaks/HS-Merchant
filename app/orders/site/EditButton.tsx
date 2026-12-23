@@ -4,11 +4,13 @@ import { useRouter } from 'next/navigation'
 import EditOrder from './EditOrder'
 import { useOrderViewers, type Viewer } from '@/lib/use-order-presence'
 
-export default function EditButton({ id, warehouses, recheck, me }: {
+export default function EditButton({ id, warehouses, recheck, twin, me }: {
   id: string
   warehouses: string[]
   /** Замовлення з хибою — поруч стають кнопки огляду й ручного рішення */
   recheck?: boolean
+  /** Огляд визнав замовлення другим примірником — рішення за людиною */
+  twin?: boolean
   /** Хто дивиться список — щоб не показувати себе самому собі */
   me?: Viewer | null
 }) {
@@ -80,6 +82,30 @@ export default function EditButton({ id, warehouses, recheck, me }: {
           title="Взяти номер із журналу й перевести на комплектацію"
         >
           {approving ? '…' : '✓ на комплектацію'}
+        </button>
+      )}
+      {twin && (
+        /* Схожі замовлення бувають і справжні: одна клієнтка замовила
+           два однакові сети на дві адреси. Доки стоїть позначка дубля,
+           замовлення не бере номера й не їде на дошку */
+        <button
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            setFailed('')
+            const r = await fetch(`/api/orders/${id}/not-duplicate`, { method: 'POST' })
+            if (!r.ok) {
+              const d = await r.json().catch(() => ({}))
+              setFailed(d.error || 'не вдалося')
+            }
+            router.refresh()
+            setBusy(false)
+          }}
+          className="text-sky-400 hover:text-sky-300 text-xs transition-colors
+                     disabled:opacity-40 whitespace-nowrap"
+          title="Обидва замовлення справжні — зняти позначку дубля й дати номер"
+        >
+          {busy ? '…' : 'не дубль'}
         </button>
       )}
       {failed && <span className="text-red-400 text-xs">{failed}</span>}
