@@ -102,11 +102,16 @@ export default async function SetsPage({
 
   const current = TABS.find(t => t.key === tab) ?? TABS[0]
   const rows = all.filter(current.match)
-  const tomorrow = (() => {
-    const d = new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' }) + 'T12:00:00')
-    d.setDate(d.getDate() + 1)
-    return d.toLocaleDateString('en-CA')
-  })()
+  /*
+   * Найраніший день, про який можна домовитись, — сьогоднішній.
+   *
+   * Доти календар починався з завтра: сет вважався замовленням
+   * наперед, і сьогоднішнє число було в ньому сірим. Та 23 грудня
+   * клієнтка попросила сет на той самий день, і оператор не мав чим
+   * це записати. Склад устигає, поки відчинений, а чи встигає — знає
+   * той, хто говорить із клієнтом, не календар.
+   */
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' })
 
   const live = all.filter(o => o.status !== 'Скасовано' && o.call_status !== 'declined')
 
@@ -218,7 +223,7 @@ export default async function SetsPage({
                   </td>
                   <td className="px-3 py-2">
                     <CallActions id={o.id} status={o.call_status} readOnly={readOnly}
-                      minDate={tomorrow} address={o.address} warehouse={o.warehouse}
+                      minDate={today} address={o.address} warehouse={o.warehouse}
                       warehouses={warehouses} date={o.delivery_date} slot={o.delivery_slot} />
                     {o.call_status === 'confirmed' && (
                       <span className="block text-zinc-400 text-xs mt-1">везти {shortDay(o.delivery_date)}</span>
