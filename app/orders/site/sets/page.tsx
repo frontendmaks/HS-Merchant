@@ -6,7 +6,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { dealUrl } from '@/lib/bitrix-portal'
 import { SITE_PLATFORMS } from '@/lib/order-source'
-import { SET_LISTS, SET_PRICE, setAmount, setFilter, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
+import { SET_LISTS, SET_PRICE, setAmount, setAwaitingCall, setFilter, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
 import OperatorNote from '../../OperatorNote'
 import CallActions from './CallActions'
 import SetPieces from './SetPieces'
@@ -28,13 +28,14 @@ interface Row {
   warehouse: string | null; delivery_slot: string | null
   customer_comment: string | null; operator_comment: string | null; set_pieces: number | null
   call_status: CallStatus | null; called_at: string | null; called_by: string | null
-  delivery_date: string | null; created_at: string
+  delivery_date: string | null; created_at: string; manual_number: number | null
 }
 
 const TABS: { key: string; label: string; match: (o: Row) => boolean }[] = [
   {
     key: 'todo', label: 'Обдзвонити',
-    match: o => (!o.call_status || o.call_status === 'no_answer') && o.status !== 'Скасовано',
+    match: o => (!o.call_status || o.call_status === 'no_answer')
+      && o.status !== 'Скасовано' && setAwaitingCall(o),
   },
   { key: 'confirmed', label: 'Підтверджені', match: o => o.call_status === 'confirmed' },
   {
@@ -84,7 +85,7 @@ export default async function SetsPage({
   /* Склади на вибір — ті самі, що й у правці замовлення: з карти зон */
   const { data: zones } = await service.from('delivery_zones').select('warehouse')
   const warehouses = [...new Set((zones ?? []).map(z => z.warehouse as string))].sort()
-  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, warehouse, delivery_slot, customer_comment, operator_comment, set_pieces, call_status, called_at, called_by, delivery_date, created_at'
+  const COLS = 'id, external_id, bitrix_deal_id, deal_title, customer_name, customer_phone, address, total, status, warehouse, delivery_slot, customer_comment, operator_comment, set_pieces, call_status, called_at, called_by, delivery_date, created_at, manual_number'
   const lists = await Promise.all(SET_LISTS.map(async l => {
     const { data } = await service.from('orders')
       .select(COLS)
