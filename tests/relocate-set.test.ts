@@ -33,6 +33,10 @@ describe('переїзд сету', () => {
     expect(title).toBe('Замовлення №5 (перенесено)')
   })
 
+  it('угода сету дістає ручний ключ, по якому 1С заводить нове', () => {
+    expect(relocate).toContain('setName ? manualKey(toDate, reserved.number) : relocateKey')
+  })
+
   it('новий рядок дістає назву і домовлене з розмови', () => {
     const upsert = relocate.slice(relocate.indexOf('.upsert({'),
       relocate.indexOf("onConflict: 'bitrix_deal_id'"))

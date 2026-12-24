@@ -23,6 +23,7 @@ import { slotId } from '@/lib/bitrix-slots'
 import { stageId, stageName } from '@/lib/bitrix-stages'
 import { reserveNumber, releaseNumber, blockMovedNumber } from '@/lib/manual-register'
 import { setProductOf } from '@/lib/order-sets'
+import { manualKey } from '@/lib/set-fresh-deal'
 
 type Service = ReturnType<typeof createServiceClient>
 
@@ -146,9 +147,20 @@ export async function relocateOrder(
     [FIELD.deliverySlot]: await slotId(order.delivery_slot as string | null),
     [FIELD.address]: order.address ?? '',
     [FIELD.shipping]: kind === 'np' ? SHIPPING_NP : SHIPPING_DELIVERY,
-    /* Ключ переїзду — щоб після помилки знайти вже створену угоду,
-       а не завести другу на той самий день */
-    [FIELD.orderKey]: relocateKey,
+    /*
+     * Ключ: для сету — ручний, для решти — ключ переїзду.
+     *
+     * Обмін із 1С розв'язує лише `wc_order_…` і `МР-…`. Передзамовлення
+     * на сет у 1С немає зовсім, тож із ключем переїзду нова угода
+     * лишалась для неї невидимою, і перенесений сет не доїжджав до
+     * комплектації, поки сторож не заведе йому ще одну угоду. Угода тут
+     * і так народжується щойно — просто даємо їй той ключ, по якому 1С
+     * заводить замовлення як нове.
+     *
+     * Решти не чіпаємо: звичайне замовлення в 1С уже є під своїм
+     * ключем із сайту, і друге там ні до чого.
+     */
+    [FIELD.orderKey]: setName ? manualKey(toDate, reserved.number) : relocateKey,
   }
 
   /*
