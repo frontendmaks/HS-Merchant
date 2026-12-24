@@ -22,6 +22,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { FIELD, updateDealChecked } from '@/lib/bitrix-deal'
 import { setPieces, setProductOf } from '@/lib/order-sets'
 import { setCard, putSetRow } from '@/lib/set-items'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
  * Ключі, які обмін із 1С уміє розв'язати.
@@ -187,15 +188,23 @@ export async function sweepPreorderDeals(
    * ключем `BX-…`, якого обмін не розв'язує. Тож дивимось і на ті, що
    * вже спаковані: поки замовлення не поїхало, 1С ще має його взяти.
    */
-  const { data } = await service.from('orders')
+  /*
+   * Беремо всі, а не першу сотню.
+   *
+   * Напередодні Різдва в роботі стояло півтори сотні замовлень, і
+   * сторож бачив лише сто. №98 Кузьмич Андрій лишився з ключем
+   * `BX-…` саме тому: він стояв у тій півсотні, якої запит не брав.
+   * Чим більший день, тим більше сліпої зони — тож зони немає зовсім.
+   */
+  const rows = await fetchAllRows<{
+    id: string; deal_title: string | null; bitrix_deal_id: number; status: string
+  }>(() => service.from('orders')
     .select('id, deal_title, bitrix_deal_id, status')
     .in('status', ['Комплектується', 'Спаковано'])
     .gte('delivery_date', today)
     .not('bitrix_deal_id', 'is', null)
-    .limit(100)
-
-  const rows = (data ?? []) as
-    { id: string; deal_title: string | null; bitrix_deal_id: number; status: string }[]
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .order('delivery_date') as any)
   const preorders = rows.filter(o => isPreorderDeal(o.deal_title))
   const out = { checked: preorders.length, needs: 0, moved: 0, errors: [] as string[] }
 
