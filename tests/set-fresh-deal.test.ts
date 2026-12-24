@@ -204,3 +204,13 @@ describe('сторож передзамовлень', () => {
     expect(src).toContain(".in('status', ['Комплектується', 'Спаковано'])")
   })
 })
+
+describe('загашена угода переїзду', () => {
+  it('синхронізація з неї замовлення не заводить', () => {
+    const src = readFileSync('lib/bitrix-sync.ts', 'utf8')
+    expect(src).toContain("ourKey?.endsWith('-stara')")
+    /* Перевірка стоїть до того, як угода стає замовленням */
+    expect(src.indexOf("ourKey?.endsWith('-stara')"))
+      .toBeLessThan(src.indexOf('if (existing) {'))
+  })
+})
