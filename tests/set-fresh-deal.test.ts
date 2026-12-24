@@ -151,6 +151,8 @@ describe('сторож передзамовлень', () => {
           gte: () => q,
           not: () => q,
           limit: async () => ({ data: rows }),
+          order: () => q,
+          range: async (from: number) => ({ data: from === 0 ? rows : [], error: null }),
           maybeSingle: async () => ({ data: order }),
           update: () => ({ eq: async () => ({ error: null }) }),
         }
@@ -218,6 +220,12 @@ describe('сторож передзамовлень', () => {
     expect(res.needs).toBe(0)
     expect(calls.filter(c => c.method === 'crm.deal.list')).toHaveLength(1)
     expect(calls.some(c => c.method === 'crm.deal.get')).toBe(false)
+  })
+
+  it('бере всі замовлення дня, а не першу сторінку', () => {
+    const src = readFileSync('lib/set-fresh-deal.ts', 'utf8')
+    expect(src).toContain('fetchAllRows')
+    expect(src).not.toContain('.limit(100)')
   })
 
   it('сторож бере обидва робочі статуси', () => {
