@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
      * зміна статусу, яка заводить свіжу угоду, не спрацювала зовсім.
      */
     const preorders = await sweepPreorderDeals(createServiceClient(), 5)
-      .catch(e => ({ checked: 0, moved: 0, errors: [String(e)] }))
+      .catch(e => ({ checked: 0, needs: 0, moved: 0, errors: [String(e)] }))
 
     await logCronRun(createServiceClient(), 'webhooks', startedAt, { ...result, preorders })
 
