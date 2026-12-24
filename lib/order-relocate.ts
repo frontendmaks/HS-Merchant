@@ -22,6 +22,7 @@ import { shippingOf } from '@/lib/order-shipping'
 import { slotId } from '@/lib/bitrix-slots'
 import { stageId, stageName } from '@/lib/bitrix-stages'
 import { reserveNumber, releaseNumber, blockMovedNumber } from '@/lib/manual-register'
+import { setProductOf } from '@/lib/order-sets'
 
 type Service = ReturnType<typeof createServiceClient>
 
@@ -106,12 +107,29 @@ export async function relocateOrder(
    */
   const kind = shippingOf(order.shipping as string | null, order.address as string | null)
 
+  /*
+   * Сет не перестає бути сетом від переїзду.
+   *
+   * Упізнаємо сет лише за назвою угоди — товару сету в каталозі Бітрікса
+   * немає. А назва нової угоди писалась чистою: «Замовлення №71
+   * (перенесено з 2026-12-25)». Через це перенесений сет випадав зі своєї
+   * вкладки й ставав у загальну чергу дня — саме так замовлення №71 на
+   * 24 грудня опинилось серед звичайних ящиків.
+   *
+   * Тож назву сету несемо в нову угоду, а разом із нею — домовлене в
+   * розмові: що клієнт підтвердив і скільки сетів бере.
+   */
+  const setName = setProductOf(order.deal_title as string | null)
+  const movedFrom = order.delivery_date
+    ? `(перенесено з ${order.delivery_date})`
+    : '(перенесено)'
+  const title = [`Замовлення №${reserved.number}`, setName ? `- ${setName}` : '', movedFrom]
+    .filter(Boolean).join(' ')
+
   const fields: Record<string, unknown> = {
     // Дата джерела буває порожня — тоді про неї просто мовчимо, а не
     // пишемо в назву угоди слово «null»
-    TITLE: order.delivery_date
-      ? `Замовлення №${reserved.number} (перенесено з ${order.delivery_date})`
-      : `Замовлення №${reserved.number} (перенесено)`,
+    TITLE: title,
     CATEGORY_ID,
     STAGE_ID: NEW_STAGE,
     ASSIGNED_BY_ID: ASSIGNED_BY,
@@ -202,6 +220,14 @@ export async function relocateOrder(
     status: stageName(NEW_STAGE) ?? 'В обробці',
     manual_number: reserved.number,
     number_source: 'sheet',
+    /* Назву пишемо одразу: синхронізація підхопить її з угоди лише за
+       кілька хвилин, а вкладка «Сети» читає саме це поле */
+    deal_title: title,
+    /* Домовлене з клієнтом переїжджає: сет уже підтверджений, і вдруге
+       його обдзвонювати не треба */
+    ...(setName
+      ? { call_status: order.call_status, set_pieces: order.set_pieces }
+      : {}),
     share_token: randomBytes(18).toString('base64url'),
   }, { onConflict: 'bitrix_deal_id' }).select('id').single()
 
