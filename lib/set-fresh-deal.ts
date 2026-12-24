@@ -176,7 +176,7 @@ export async function freshDealForSet(
  */
 export async function sweepPreorderDeals(
   service: Service, limit = 5,
-): Promise<{ checked: number; moved: number; errors: string[] }> {
+): Promise<{ checked: number; needs: number; moved: number; errors: string[] }> {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' })
   /*
    * Не лише «Комплектується».
@@ -197,13 +197,32 @@ export async function sweepPreorderDeals(
   const rows = (data ?? []) as
     { id: string; deal_title: string | null; bitrix_deal_id: number; status: string }[]
   const preorders = rows.filter(o => isPreorderDeal(o.deal_title))
-  const out = { checked: preorders.length, moved: 0, errors: [] as string[] }
+  const out = { checked: preorders.length, needs: 0, moved: 0, errors: [] as string[] }
 
-  for (const o of preorders.slice(0, limit)) {
+  /*
+   * Ключі читаємо всі одразу, а ліміт лишаємо на роботу.
+   *
+   * Доти сторож брав перші п'ять замовлень і питав у Бітрікса ключ
+   * кожного поодинці. Коли сетів стало шістдесят три, три з чужим
+   * ключем у ту п'ятірку просто не потрапляли — і не потрапили б
+   * ніколи, бо порядку в тій вибірці немає. Тепер одним списком
+   * питаємо ключі всіх, а п'ятірка — це скільки угод заводимо за раз.
+   */
+  const keys = new Map<number, string>()
+  for (let i = 0; i < preorders.length; i += 50) {
+    const batch = preorders.slice(i, i + 50).map(o => o.bitrix_deal_id)
+    const list = await bitrix<Record<string, unknown>[]>('crm.deal.list', {
+      filter: { '@ID': batch }, select: ['ID', FIELD.orderKey], start: -1,
+    })
+    for (const d of list ?? []) keys.set(Number(d.ID), String(d[FIELD.orderKey] ?? ''))
+  }
+
+  const needy = preorders.filter(o =>
+    needsFreshDeal(keys.get(o.bitrix_deal_id) ?? '', o.deal_title))
+  out.needs = needy.length
+
+  for (const o of needy.slice(0, limit)) {
     try {
-      const deal = await bitrix<Record<string, unknown>>('crm.deal.get', { ID: o.bitrix_deal_id })
-      if (!needsFreshDeal(String(deal?.[FIELD.orderKey] ?? ''), o.deal_title)) continue
-
       const { deal: fresh, error } = await freshDealForSet(service, o.id)
       if (error) out.errors.push(`${o.id}: ${error}`)
       if (fresh?.created) {

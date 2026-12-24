@@ -9,6 +9,10 @@ vi.mock('@/lib/bitrix', () => ({
   bitrix: vi.fn(async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })
     if (method === 'crm.deal.get') return dealsById[Number(params.ID)] ?? dealFields
+    if (method === 'crm.deal.list') {
+      const want = ((params.filter as Record<string, unknown>)?.['@ID'] ?? []) as number[]
+      return want.map(id => ({ ID: String(id), ...(dealsById[id] ?? dealFields) }))
+    }
     if (method === 'crm.deal.add') return 900001
     return true
   }),
@@ -177,6 +181,7 @@ describe('сторож передзамовлень', () => {
 
     /* У роботу беремо лише передзамовлення, і переводимо лише те, що з чужим ключем */
     expect(res.checked).toBe(2)
+    expect(res.needs).toBe(1)
     expect(res.moved).toBe(1)
     expect(res.errors).toEqual([])
     expect(updateDealChecked).toHaveBeenCalledWith(900001, { STAGE_ID: 'C1:PREPAYMENT_INVOICE' })
@@ -197,6 +202,22 @@ describe('сторож передзамовлень', () => {
 
     expect(res.moved).toBe(1)
     expect(updateDealChecked).toHaveBeenCalledWith(900001, { STAGE_ID: 'C1:FINAL_INVOICE' })
+  })
+
+  it('ключі питає одним списком, а не по одній угоді', async () => {
+    dealsById = {}
+    const rows = Array.from({ length: 8 }, (_, i) => ({
+      id: `o${i}`, deal_title: 'Передзамовлення Хтось - Різдвяний сет',
+      bitrix_deal_id: 500 + i, status: 'Спаковано',
+    }))
+    for (const r of rows) dealsById[r.bitrix_deal_id] = { UF_ORDER_KEY: 'МР-24.12-1' }
+
+    const res = await sweepPreorderDeals(sweepDb(rows, {}), 5)
+
+    expect(res.checked).toBe(8)
+    expect(res.needs).toBe(0)
+    expect(calls.filter(c => c.method === 'crm.deal.list')).toHaveLength(1)
+    expect(calls.some(c => c.method === 'crm.deal.get')).toBe(false)
   })
 
   it('сторож бере обидва робочі статуси', () => {
