@@ -178,14 +178,24 @@ export async function sweepPreorderDeals(
   service: Service, limit = 5,
 ): Promise<{ checked: number; moved: number; errors: string[] }> {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' })
+  /*
+   * Не лише «Комплектується».
+   *
+   * Склад посуває стадію далі сам, і замовлення, яке проскочило повз
+   * сторожа, вже за кілька хвилин стоїть «Спаковано» — а там сторож
+   * його більше не бачив. Саме так три сети на 24 грудня лишились із
+   * ключем `BX-…`, якого обмін не розв'язує. Тож дивимось і на ті, що
+   * вже спаковані: поки замовлення не поїхало, 1С ще має його взяти.
+   */
   const { data } = await service.from('orders')
-    .select('id, deal_title, bitrix_deal_id')
-    .eq('status', 'Комплектується')
+    .select('id, deal_title, bitrix_deal_id, status')
+    .in('status', ['Комплектується', 'Спаковано'])
     .gte('delivery_date', today)
     .not('bitrix_deal_id', 'is', null)
     .limit(100)
 
-  const rows = (data ?? []) as { id: string; deal_title: string | null; bitrix_deal_id: number }[]
+  const rows = (data ?? []) as
+    { id: string; deal_title: string | null; bitrix_deal_id: number; status: string }[]
   const preorders = rows.filter(o => isPreorderDeal(o.deal_title))
   const out = { checked: preorders.length, moved: 0, errors: [] as string[] }
 
@@ -197,7 +207,11 @@ export async function sweepPreorderDeals(
       const { deal: fresh, error } = await freshDealForSet(service, o.id)
       if (error) out.errors.push(`${o.id}: ${error}`)
       if (fresh?.created) {
-        await updateDealChecked(fresh.dealId, { STAGE_ID: 'C1:PREPAYMENT_INVOICE' })
+        /* Свіжа угода стає там, де замовлення вже стоїть: інакше
+           спаковане повернулось би на крок назад у комплектацію */
+        await updateDealChecked(fresh.dealId, {
+          STAGE_ID: o.status === 'Спаковано' ? 'C1:FINAL_INVOICE' : 'C1:PREPAYMENT_INVOICE',
+        })
         out.moved++
       }
     } catch (e) {

@@ -25,6 +25,7 @@ vi.mock('@/lib/set-items', () => ({
   putSetRow: vi.fn(async () => {}),
 }))
 
+import { readFileSync } from 'node:fs'
 import { freshDealForSet, manualKey, needsFreshDeal, isPreorderDeal, sweepPreorderDeals } from '@/lib/set-fresh-deal'
 
 const updates: Record<string, unknown>[] = []
@@ -142,6 +143,7 @@ describe('сторож передзамовлень', () => {
         const q: any = {
           select: () => q,
           eq: () => q,
+          in: () => q,
           gte: () => q,
           not: () => q,
           limit: async () => ({ data: rows }),
@@ -161,9 +163,9 @@ describe('сторож передзамовлень', () => {
       303: { TITLE: 'Замовлення з сайту', UF_ORDER_KEY: 'wc_order_z' },
     }
     const rows = [
-      { id: 'a', deal_title: 'Передзамовлення Марія - Різдвяний сет', bitrix_deal_id: 301 },
-      { id: 'b', deal_title: 'Передзамовлення Таня - Різдвяний сет', bitrix_deal_id: 302 },
-      { id: 'c', deal_title: 'Замовлення з сайту', bitrix_deal_id: 303 },
+      { id: 'a', deal_title: 'Передзамовлення Марія - Різдвяний сет', bitrix_deal_id: 301, status: 'Комплектується' },
+      { id: 'b', deal_title: 'Передзамовлення Таня - Різдвяний сет', bitrix_deal_id: 302, status: 'Комплектується' },
+      { id: 'c', deal_title: 'Замовлення з сайту', bitrix_deal_id: 303, status: 'Спаковано' },
     ]
     const order = {
       external_id: 'BX-301', bitrix_deal_id: 301,
@@ -178,5 +180,37 @@ describe('сторож передзамовлень', () => {
     expect(res.moved).toBe(1)
     expect(res.errors).toEqual([])
     expect(updateDealChecked).toHaveBeenCalledWith(900001, { STAGE_ID: 'C1:PREPAYMENT_INVOICE' })
+  })
+
+  it('дивиться і на спаковані, і лишає їх спакованими', async () => {
+    dealsById = { 401: { TITLE: 'Передзамовлення Ліда - Різдвяний сет', UF_ORDER_KEY: 'BX-401' } }
+    const rows = [
+      { id: 'a', deal_title: 'Передзамовлення Ліда - Різдвяний сет', bitrix_deal_id: 401, status: 'Спаковано' },
+    ]
+    const order = {
+      external_id: 'BX-401', bitrix_deal_id: 401,
+      deal_title: 'Передзамовлення Ліда - Різдвяний сет',
+      manual_number: 7, delivery_date: '2026-12-24', total: 3290, set_pieces: null,
+    }
+
+    const res = await sweepPreorderDeals(sweepDb(rows, order), 5)
+
+    expect(res.moved).toBe(1)
+    expect(updateDealChecked).toHaveBeenCalledWith(900001, { STAGE_ID: 'C1:FINAL_INVOICE' })
+  })
+
+  it('сторож бере обидва робочі статуси', () => {
+    const src = readFileSync('lib/set-fresh-deal.ts', 'utf8')
+    expect(src).toContain(".in('status', ['Комплектується', 'Спаковано'])")
+  })
+})
+
+describe('загашена угода переїзду', () => {
+  it('синхронізація з неї замовлення не заводить', () => {
+    const src = readFileSync('lib/bitrix-sync.ts', 'utf8')
+    expect(src).toContain("ourKey?.endsWith('-stara')")
+    /* Перевірка стоїть до того, як угода стає замовленням */
+    expect(src.indexOf("ourKey?.endsWith('-stara')"))
+      .toBeLessThan(src.indexOf('if (existing) {'))
   })
 })
