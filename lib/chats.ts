@@ -36,6 +36,8 @@ export interface Thread {
   subject?: string | null
   /** Наше замовлення, з якого почалась розмова */
   order_id?: string | null
+  /** Службове від майданчика; у Rozetka тут лежить номер товару розмови */
+  meta?: Record<string, unknown> | null
 }
 
 export interface Message {

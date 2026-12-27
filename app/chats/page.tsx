@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { CHANNEL_LABEL, markRead, type Thread, type Message, type Channel } from '@/lib/chats'
 import ChatsClient, { type OrderLink } from './ChatsClient'
+import { promChatProducts, promProductRef, rozetkaChatProduct, type ChatProduct } from '@/lib/chat-products'
 import { marketNumberLabel } from '@/lib/order-source'
 
 export const dynamic = 'force-dynamic'
@@ -27,7 +28,7 @@ export default async function ChatsPage({
 
   const { data: threads } = await service
     .from('chat_threads')
-    .select('id, channel, external_id, customer_name, customer_phone, last_message_at, last_message, unread, closed_at, subject, order_id')
+    .select('id, channel, external_id, customer_name, customer_phone, last_message_at, last_message, unread, closed_at, subject, order_id, meta')
     .order('last_message_at', { ascending: false, nullsFirst: false })
     .limit(100)
 
@@ -37,6 +38,8 @@ export default async function ChatsPage({
   let messages: Message[] = []
   const orderLinks: Record<string, OrderLink> = {}
   let threadOrder: OrderLink | null = null
+  const products: Record<string, ChatProduct> = {}
+  let threadProduct: ChatProduct | null = null
   if (picked) {
     const { data } = await service
       .from('chat_messages')
@@ -77,6 +80,23 @@ export default async function ChatsPage({
       if (o.id === open0?.order_id) threadOrder = link
     }
 
+    /*
+     * Товари, про які питають.
+     *
+     * Покупець пише з картки товару, і майданчик кладе в розмову лише
+     * свій номер. Оператор за ним не знаходив нічого й перепитував
+     * клієнта, що це за товар. Тепер картка називає товар і веде на нього.
+     */
+    if (open0?.channel === 'prom') {
+      const ids = [...new Set(messages.map(m => promProductRef(m.body))
+        .filter((v): v is string => !!v))]
+      for (const [id, p] of await promChatProducts(service, ids)) products[id] = p
+    }
+    if (open0?.channel === 'rozetka') {
+      threadProduct = await rozetkaChatProduct(
+        service, (open0.meta as { item_id?: number | null } | null)?.item_id)
+    }
+
     // Відкрили — отже, прочитали: лічильник у меню має згаснути
     const open = list.find(t => t.id === picked)
     if (open && open.unread > 0) {
@@ -111,7 +131,8 @@ export default async function ChatsPage({
       )}
 
       <ChatsClient threads={list} picked={picked} messages={messages}
-        orderLinks={orderLinks} threadOrder={threadOrder} />
+        orderLinks={orderLinks} threadOrder={threadOrder}
+        products={products} threadProduct={threadProduct} />
     </div>
   )
 }
