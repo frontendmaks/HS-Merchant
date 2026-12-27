@@ -128,6 +128,18 @@ export async function promProducts(): Promise<PromProduct[]> {
   return paged<PromProduct>('/products/list', 'products')
 }
 
+/**
+ * Один товар за номером Prom.
+ *
+ * Потрібен там, де номер приходить ззовні, — у чаті покупець пише з
+ * картки товару, і майданчик називає лише його номер. Тягти ради одного
+ * номера весь список у кілька тисяч товарів означало б чекати хвилину.
+ */
+export async function promProduct(id: number): Promise<PromProduct> {
+  const r = await prom<{ product: PromProduct }>('GET', `/products/${id}`)
+  return r.product
+}
+
 /** Статус замовлення. Prom приймає список id одним викликом. */
 export async function promSetOrderStatus(
   ids: number[], status: string, cancellationReason?: string,

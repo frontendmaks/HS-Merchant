@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { CHANNEL_LABEL, type Thread, type Message, type Channel } from '@/lib/chats'
+import type { ChatProduct } from '@/lib/chat-products'
 
 const CHANNEL_TONE: Record<string, string> = {
   telegram: 'bg-sky-950 text-sky-400',
@@ -20,15 +21,60 @@ const when = (iso: string | null) => iso
 /** Куди вести з розмови, щоб побачити замовлення, про яке питають */
 export interface OrderLink { label: string; href: string }
 
+/** «↪ Питання щодо товару (Prom №3279804304)» → номер товару на майданчику */
+const productRef = (body: string) =>
+  body.match(/^↪ Питання щодо товару \(Prom №(\d+)\)/)?.[1] ?? null
+
 /** «↪ Питання щодо замовлення №440020110» → номер замовлення на майданчику */
 const orderRef = (body: string) => body.match(/^↪ Питання щодо замовлення №(\d+)/)?.[1] ?? null
 
-export default function ChatsClient({ threads, picked, messages, orderLinks = {}, threadOrder = null }: {
+const money = (n: number | null) =>
+  n == null ? null : `${n.toLocaleString('uk-UA', { maximumFractionDigits: 0 })} ₴`
+
+/**
+ * Товар, про який питають.
+ *
+ * Ціну й залишок показуємо поруч із назвою: саме про них питають
+ * найчастіше, і відповідь має бути в тому ж вікні, що й питання.
+ */
+function ProductCard({ p }: { p: ChatProduct }) {
+  const body = (
+    <>
+      <span className="text-zinc-400">↪ Питання щодо товару</span>
+      <span className="block font-medium">{p.name}</span>
+      <span className="block text-[11px] text-zinc-400 mt-0.5">
+        {[
+          money(p.price),
+          p.stock != null ? `залишок ${p.stock.toLocaleString('uk-UA', { maximumFractionDigits: 2 })}` : null,
+          p.active ? null : 'не виставлений',
+        ].filter(Boolean).join(' · ')}
+      </span>
+    </>
+  )
+  return p.href ? (
+    <a href={p.href} target="_blank" rel="noopener noreferrer"
+      className="block text-red-400 hover:text-red-300">
+      {body}
+      <span className="text-[11px] underline underline-offset-2">відкрити товар ↗</span>
+    </a>
+  ) : (
+    <div className="text-zinc-300">{body}</div>
+  )
+}
+
+export default function ChatsClient({
+  threads, picked, messages, orderLinks = {}, threadOrder = null,
+  products = {}, threadProduct = null,
+}: {
   threads: Thread[]
   picked: string | null
   messages: Message[]
   orderLinks?: Record<string, OrderLink>
   threadOrder?: OrderLink | null
+  /** Товари, про які питають у цій розмові — за номером майданчика */
+  products?: Record<string, ChatProduct>
+  /** Товар усієї розмови: так називає його Rozetka */
+  threadProduct?: ChatProduct | null
 }) {
   const router = useRouter()
   const [, start] = useTransition()
@@ -143,6 +189,13 @@ export default function ChatsClient({ threads, picked, messages, orderLinks = {}
         {open?.subject && (
           <div className="px-4 py-2 border-b border-zinc-800 text-zinc-400 text-xs">{open.subject}</div>
         )}
+        {/* Rozetka називає товар не карткою в розмові, а полем самої
+            розмови — тож він стоїть у шапці, над усіма повідомленнями */}
+        {threadProduct && (
+          <div className="px-4 py-2 border-b border-zinc-800 text-xs">
+            <ProductCard p={threadProduct} />
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
           {messages.map(m => (
@@ -153,6 +206,18 @@ export default function ChatsClient({ threads, picked, messages, orderLinks = {}
                   : 'bg-zinc-800 text-zinc-200'
               }`}>
                 {(() => {
+                  /*
+                   * Картка товару називає товар, а не номер майданчика.
+                   *
+                   * «Питання щодо товару (Prom №3279804304)» не казало
+                   * оператору нічого, і він перепитував клієнта, що це за
+                   * товар. Тут же видно назву, ціну й залишок — усе, про
+                   * що питають найчастіше, — і посилання на картку.
+                   */
+                  const pref = productRef(m.body)
+                  const prod = pref ? products[pref] : undefined
+                  if (prod) return <ProductCard p={prod} />
+
                   // Картка замовлення веде на саме замовлення: відповідати
                   // треба, бачачи склад, статус і ТТН, а не лише номер
                   const ref = orderRef(m.body)

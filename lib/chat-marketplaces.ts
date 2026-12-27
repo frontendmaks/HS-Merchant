@@ -259,7 +259,9 @@ export async function syncRozetkaChats(service: Service): Promise<ChatSyncResult
         externalId: key,
         customerName: name,
         subject: full.subject,
-        meta: { receiver_id: full.user_id, updated: chat.updated },
+        /* Товар, з картки якого почалась розмова: без нього оператор
+           бачить питання «який термін придатності?» і не знає, чого */
+        meta: { receiver_id: full.user_id, updated: chat.updated, item_id: full.item_id },
         orderId,
         unreadThere: Number(chat.unread_messages_count ?? 0),
       }, messages)
