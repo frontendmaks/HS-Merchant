@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isPickup } from '@/lib/order-pickup'
+import { isPickup, PICKUP_POINT, PICKUP_WAREHOUSE } from '@/lib/order-pickup'
+import { WAREHOUSE_ID } from '@/lib/bitrix-deal'
 
 describe('самовивіз із магазину', () => {
   it('адреса з кодом точки — це самовивіз', () => {
@@ -26,5 +27,15 @@ describe('самовивіз із магазину', () => {
     expect(isPickup(null)).toBe(false)
     expect(isPickup('')).toBe(false)
     expect(isPickup('   ')).toBe(false)
+  })
+})
+
+describe('склад самовивозу', () => {
+  it('названий так само, як у Бітриксі — інакше склад нікуди не підставиться', () => {
+    expect(WAREHOUSE_ID[PICKUP_WAREHOUSE]).toBeTypeOf('number')
+  })
+
+  it('це та сама точка, куди приходить клієнт', () => {
+    expect(PICKUP_WAREHOUSE).toContain(PICKUP_POINT)
   })
 })

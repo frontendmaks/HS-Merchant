@@ -24,6 +24,7 @@ import { broadcastOrderChange } from '@/lib/order-broadcast'
 import { CLOSED_STAGES, stageId } from '@/lib/bitrix-stages'
 import { NOT_HELD_SET_FILTER, isSetOrder } from '@/lib/order-sets'
 import { SLOT_FIELD, slotId, slotLabel, normalizeSlot } from '@/lib/bitrix-slots'
+import { isPickup, PICKUP_WAREHOUSE } from '@/lib/order-pickup'
 
 type Service = ReturnType<typeof createServiceClient>
 
@@ -621,7 +622,22 @@ async function autoProcessSiteOrdersUnlocked(
        * розпізнано»: воно просто лишається в черзі. Відмова сервісу — не
        * факт про адресу.
        */
-      if (order.address?.trim()) {
+      if (isPickup(order.address)) {
+        /*
+         * Самовивіз — склад не з карти, а з точки, куди прийде клієнт.
+         *
+         * Карта зон тут ні до чого: в адресі стоїть магазин, і огляд
+         * доти або лишав склад порожнім, або ставив той, у чию зону
+         * впав сам магазин. Оператор щоразу правив це руками, а до
+         * правки замовлення висіло в «потребує уваги» з припискою про
+         * номер будинку.
+         */
+        if (!order.warehouse_pinned && order.warehouse !== PICKUP_WAREHOUSE) {
+          patch.warehouse = PICKUP_WAREHOUSE
+          crm[FIELD.warehouse] = WAREHOUSE_ID[PICKUP_WAREHOUSE] ?? ''
+          result.rezoned++
+        }
+      } else if (order.address?.trim()) {
         try {
           const zone = await resolveAddress(service, order.address, order.delivery_date)
           // Район або село — для аналітики доставок
