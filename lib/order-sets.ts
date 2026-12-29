@@ -127,6 +127,33 @@ export const setAwaitingCall = (o: {
 
 export type CallStatus = 'no_answer' | 'confirmed' | 'declined'
 
+/** Заявка в стані «про неї ще говорити» — саме її показує вкладка обдзвону */
+export const setToCall = (o: {
+  call_status?: CallStatus | null
+  status?: string | null
+  manual_number?: number | null
+}): boolean => (!o.call_status || o.call_status === 'no_answer')
+  && o.status !== 'Скасовано' && setAwaitingCall(o)
+
+/**
+ * Підтверджена заявка — і не скасована після того.
+ *
+ * Скасування — останнє, що з заявкою сталось, тож воно й вирішує, де
+ * вона лежить. Доти скасований сет рахувався і в підтверджених, і в
+ * скасованих: виходило «Заявок 16» навпроти «Підтверджено 17», а сума
+ * вкладок (0 + 17 + 4) перевищувала двадцять заявок усього.
+ */
+export const setConfirmed = (o: {
+  call_status?: CallStatus | null
+  status?: string | null
+}): boolean => o.call_status === 'confirmed' && o.status !== 'Скасовано'
+
+/** Відмова клієнта або скасоване замовлення — одна вкладка на обидва випадки */
+export const setDeclined = (o: {
+  call_status?: CallStatus | null
+  status?: string | null
+}): boolean => o.call_status === 'declined' || o.status === 'Скасовано'
+
 export const CALL_LABEL: Record<CallStatus, string> = {
   no_answer: 'Не додзвонились',
   confirmed: 'Підтверджено',

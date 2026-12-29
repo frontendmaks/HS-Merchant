@@ -6,7 +6,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getCurrentRole, canAccess } from '@/lib/getRole'
 import { dealUrl } from '@/lib/bitrix-portal'
 import { SITE_PLATFORMS } from '@/lib/order-source'
-import { SET_LISTS, SET_PRICE, setAmount, setAwaitingCall, setFilter, setPieces, setProductOf, type CallStatus } from '@/lib/order-sets'
+import { SET_LISTS, SET_PRICE, setAmount, setConfirmed, setDeclined, setFilter, setPieces, setProductOf, setToCall, type CallStatus } from '@/lib/order-sets'
 import OperatorNote from '../../OperatorNote'
 import CallActions from './CallActions'
 import SetPieces from './SetPieces'
@@ -32,16 +32,9 @@ interface Row {
 }
 
 const TABS: { key: string; label: string; match: (o: Row) => boolean }[] = [
-  {
-    key: 'todo', label: 'Обдзвонити',
-    match: o => (!o.call_status || o.call_status === 'no_answer')
-      && o.status !== 'Скасовано' && setAwaitingCall(o),
-  },
-  { key: 'confirmed', label: 'Підтверджені', match: o => o.call_status === 'confirmed' },
-  {
-    key: 'declined', label: 'Відмови / скасовані',
-    match: o => o.call_status === 'declined' || o.status === 'Скасовано',
-  },
+  { key: 'todo', label: 'Обдзвонити', match: setToCall },
+  { key: 'confirmed', label: 'Підтверджені', match: setConfirmed },
+  { key: 'declined', label: 'Відмови / скасовані', match: setDeclined },
   { key: 'all', label: 'Усі', match: () => true },
 ]
 

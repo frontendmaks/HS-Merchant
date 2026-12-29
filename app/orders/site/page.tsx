@@ -747,7 +747,9 @@ export default async function SiteOrdersPage({
                   ? `за ${monthLabel}`
                   : `на ${date.split('-').reverse().slice(0, 2).join('.')}`}
               {matcher.key === 'sets'
-                ? ` · ${orders.reduce((n, o) => n + (o.status === CANCELED ? 0 : setPieces(o)), 0)} сетів`
+                ? ` · ${orders.reduce((n, o) => n
+                    + (o.status === CANCELED || o.call_status === 'declined'
+                      ? 0 : setPieces(o)), 0)} сетів`
                 : ` · у роботі ${active.length}`}
             </span>
             {matcher.key === 'sets' && (
