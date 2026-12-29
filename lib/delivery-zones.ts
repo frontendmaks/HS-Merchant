@@ -13,6 +13,7 @@ type Service = ReturnType<typeof createServiceClient>
 import { fetchCityData, type CityData } from '@/lib/site-city-data'
 import { hasLatin, toCyrillic } from '@/lib/address-latin'
 import { GIVEN_NAMES } from '@/lib/given-names'
+import { isPickup, PICKUP_POINT, PICKUP_WAREHOUSE } from '@/lib/order-pickup'
 
 /** Сторінка, де карту видно людям — на неї веде посилання в Мерчанті. */
 export const ZONES_URL = 'https://halytska-svizhyna.ua/dostavka/'
@@ -1057,6 +1058,22 @@ export async function resolveAddress(
   /** День доставки — від нього залежить, якою картою ділять місто */
   deliveryDate?: string | null,
 ): Promise<AddressResolution> {
+  /*
+   * Самовивіз рахувати нічого.
+   *
+   * В адресі стоїть сам магазин, і геокодер чесно знаходить його в чужій
+   * зоні: виходила «Гуртівня» або порожній склад із припискою «зона
+   * визначена за вулицею, без номера будинку». Везти нікуди не треба,
+   * ящик складають на точці, куди прийде клієнт, тож склад тут відомий
+   * наперед, а не з карти.
+   */
+  if (isPickup(address)) {
+    return {
+      point: null, zone: null, warehouse: PICKUP_WAREHOUSE,
+      note: `Самовивіз — клієнт забирає з ${PICKUP_POINT}, везти не треба`,
+    }
+  }
+
   const point = await geocode(service, address)
   if (!point) {
     return {
